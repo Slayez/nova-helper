@@ -124,9 +124,16 @@ function toast(text) {
   toastTimer = setTimeout(() => (toastEl.hidden = true), 1700);
 }
 
+function infoCounts() {
+  const laws = INFO.lawsCount != null ? INFO.lawsCount : DOCS.filter((d) => d.kind !== 'rules').length;
+  const rules = INFO.rulesCount != null ? INFO.rulesCount : DOCS.filter((d) => d.kind === 'rules').length;
+  return { laws, rules };
+}
+
 function setStatus() {
   const parts = [];
-  parts.push(`${INFO.count} документов`);
+  const c = infoCounts();
+  parts.push(c.rules ? `${c.laws} законов · ${c.rules} правил` : `${INFO.count} документов`);
   if (INFO.updated) parts.push(`обновлено ${INFO.updated}`);
   parts.push(INFO.source === 'github' ? 'база с GitHub' : 'поиск офлайн');
   statusEl.textContent = parts.join(' · ');
@@ -147,7 +154,8 @@ function setVersionLine() {
   const el = $('versionLine');
   if (!el) return;
   const src = INFO.source === 'github' ? 'загружена с GitHub' : 'встроенная в программу';
-  el.textContent = `База: ${INFO.count} док. · ${src}${INFO.version ? ` · ${fmtVersion(INFO.version)}` : ''}`;
+  const c = infoCounts();
+  el.textContent = `База: ${c.laws} законов · ${c.rules} правил · ${src}${INFO.version ? ` · ${fmtVersion(INFO.version)}` : ''}`;
 }
 
 function setAuthor(a) {
@@ -203,21 +211,26 @@ function applyAppearance() {
 /* --------------------------------- tabs ---------------------------------- */
 
 function welcomeSubText() {
-  if (mode === 'history') return 'Что и когда менялось в законах. Обновления сгруппированы по дате.';
-  return `${INFO.count} документов Конгресса и Правительства San Andreas — всё ищется локально и мгновенно.`;
+  if (mode === 'history') return 'Что и когда менялось в законах и правилах. Обновления сгруппированы по дате.';
+  if (mode === 'rules') return `${infoCounts().rules} правил проекта по разделам форума — ищется локально и мгновенно.`;
+  return `${infoCounts().laws} документов Конгресса и Правительства San Andreas — всё ищется локально и мгновенно.`;
 }
 
 function applyTabUi() {
   document.querySelectorAll('#tabs .tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === mode));
   const isHistory = mode === 'history';
-  $('welcomeTitle').textContent = isHistory ? 'История изменений законки' : 'Поиск по законам San Andreas';
+  $('welcomeTitle').textContent = isHistory
+    ? 'История изменений законки'
+    : mode === 'rules'
+      ? 'Правила проекта'
+      : 'Поиск по законам San Andreas';
   $('welcomeSub').textContent = welcomeSubText();
   $('exampleChips').hidden = isHistory;
   $('enterHint').textContent = isHistory ? 'открыть изменения' : 'открыть документ';
 }
 
 function ensureLawsTab() {
-  if (mode === 'laws') return;
+  if (mode !== 'history') return;
   mode = 'laws';
   historyView.hidden = true;
   docView.hidden = true;
@@ -347,7 +360,11 @@ function diffHtml(patch) {
 }
 
 function commitFileTitle(name) {
-  return String(name || '').replace(/^laws\//, '').replace(/\.md$/, '');
+  return String(name || '').replace(/^(laws|rules)\//, '').replace(/\.md$/, '');
+}
+
+function isRuleFile(x) {
+  return /^rules\//i.test(String((x && x.file) || ''));
 }
 
 function articlesCount(n) {
@@ -440,7 +457,7 @@ function docForChange(x) {
 
 function lawChangeHtml(x) {
   const kind = LAW_KINDS[x.kind] ? x.kind : 'modified';
-  const label = LAW_KINDS[kind].label;
+  const label = isRuleFile(x) && kind === 'added' ? 'Новое правило' : LAW_KINDS[kind].label;
   const ac = x.articleChanges || { added: [], removed: [], changed: [], replaced: [] };
   const added = ac.added || [];
   const removed = ac.removed || [];
@@ -532,9 +549,9 @@ function renderCommit(c) {
   });
 
   const chips = [];
-  if (newLaws) chips.push(`${newLaws} ${plural(newLaws, 'новый закон', 'новых закона', 'новых законов')}`);
-  if (modifiedLaws) chips.push(`${modifiedLaws} ${plural(modifiedLaws, 'изменённый закон', 'изменённых закона', 'изменённых законов')}`);
-  if (removedLaws) chips.push(`${removedLaws} ${plural(removedLaws, 'удалённый закон', 'удалённых закона', 'удалённых законов')}`);
+  if (newLaws) chips.push(`${newLaws} ${plural(newLaws, 'новый документ', 'новых документа', 'новых документов')}`);
+  if (modifiedLaws) chips.push(`${modifiedLaws} ${plural(modifiedLaws, 'изменённый документ', 'изменённых документа', 'изменённых документов')}`);
+  if (removedLaws) chips.push(`${removedLaws} ${plural(removedLaws, 'удалённый документ', 'удалённых документа', 'удалённых документов')}`);
   if (addedArticles) chips.push(`+${addedArticles} ${plural(addedArticles, 'статья', 'статьи', 'статей')}`);
   if (removedArticles) chips.push(`−${removedArticles} ${plural(removedArticles, 'статья', 'статьи', 'статей')}`);
   if (changedArticles) chips.push(`~${changedArticles} ${plural(changedArticles, 'статья', 'статьи', 'статей')}`);
@@ -542,14 +559,14 @@ function renderCommit(c) {
 
   const summary = `<div class="change-summary">
     <div class="change-summary-title">Что изменилось</div>
-    <div class="change-chips">${chips.length ? chips.map((t) => `<span class="change-chip">${t}</span>`).join('') : '<span class="change-chip muted">Нет изменений законов</span>'}</div>
+    <div class="change-chips">${chips.length ? chips.map((t) => `<span class="change-chip">${t}</span>`).join('') : '<span class="change-chip muted">Нет изменений</span>'}</div>
   </div>`;
 
   const lawCards = orderedChanges.map(lawChangeHtml).join('');
 
   histBody.innerHTML = `${summary}
     ${c.changesError ? `<div class="law-note warn">Не удалось полностью разобрать изменения: ${escHtml(c.changesError)}</div>` : ''}
-    ${lawCards || '<div class="empty">В этом обновлении нет изменений законов.</div>'}`;
+    ${lawCards || '<div class="empty">В этом обновлении нет изменений законов и правил.</div>'}`;
   histScroll.scrollTop = 0;
 }
 
@@ -631,8 +648,8 @@ async function updateLaws() {
       toast('Законка уже актуальна');
       return;
     }
-    if (query.trim() && mode === 'laws') doSearch(query);
-    else if (mode === 'laws') renderBrowse();
+    if (query.trim() && mode !== 'history') doSearch(query);
+    else if (mode !== 'history') renderBrowse();
     historyLoaded = false;
     toast(`Законка обновлена: ${INFO.count} документов`);
   } catch (e) {
@@ -645,22 +662,37 @@ async function updateLaws() {
 
 /* --------------------------------- browse -------------------------------- */
 
+const RULE_SECTIONS = [
+  'Общие правила',
+  'Общие правила мероприятий',
+  'Правила для государственных структур',
+  'Правила для криминальных организаций',
+  'Правила неофициальных организаций',
+  'Правила проекта',
+];
+
 function renderBrowse() {
-  listTitle.textContent = 'Законодательная база';
-  listCount.textContent = DOCS.length + ' док.';
+  const isRules = mode === 'rules';
+  const pool = DOCS.filter((d) => (isRules ? d.kind === 'rules' : d.kind !== 'rules'));
+  listTitle.textContent = isRules ? 'Правила проекта' : 'Законодательная база';
+  listCount.textContent = pool.length + ' док.';
   results = [];
   active = 0;
   listEl.innerHTML = '';
 
-  const groups = [
-    ['Конституция', 'Конституция'],
-    ['Кодекс', 'Кодексы'],
-    ['Закон', 'Законы'],
-    ['Положение', 'Положения'],
-  ];
+  const groups = isRules
+    ? RULE_SECTIONS.map((s) => [s, s]).concat([['', 'Прочее']])
+    : [
+        ['Конституция', 'Конституция'],
+        ['Кодекс', 'Кодексы'],
+        ['Закон', 'Законы'],
+        ['Положение', 'Положения'],
+      ];
 
-  for (const [kind, label] of groups) {
-    const items = DOCS.filter((d) => kindOf(d.title) === kind).sort((a, b) => a.title.localeCompare(b.title, 'ru'));
+  for (const [key, label] of groups) {
+    const items = pool
+      .filter((d) => (isRules ? (d.section || '') === key : kindOf(d.title) === key))
+      .sort((a, b) => a.title.localeCompare(b.title, 'ru'));
     if (!items.length) continue;
     const head = document.createElement('div');
     head.className = 'section-label';
@@ -671,9 +703,9 @@ function renderBrowse() {
       row.className = 'doc-row';
       row.dataset.id = d.id;
       row.innerHTML = `
-        <div class="doc-ico">${kindOf(d.title) === 'Кодекс' ? 'К' : kindOf(d.title) === 'Конституция' ? '§' : 'З'}</div>
+        <div class="doc-ico">${isRules ? 'П' : kindOf(d.title) === 'Кодекс' ? 'К' : kindOf(d.title) === 'Конституция' ? '§' : 'З'}</div>
         <div class="doc-name">${escHtml(d.title)}</div>
-        <div class="doc-kind">${escHtml(kindOf(d.title))}</div>`;
+        <div class="doc-kind">${escHtml(isRules ? d.section || 'Правила' : kindOf(d.title))}</div>`;
       row.addEventListener('click', () => openDoc(d.id, null));
       listEl.appendChild(row);
     }
@@ -694,7 +726,7 @@ function doSearch(q) {
     renderBrowse();
     return;
   }
-  api.search(q).then((res) => {
+  api.search(q, { kind: mode === 'rules' ? 'rules' : 'laws' }).then((res) => {
     if (seq !== searchSeq) return;
     results = res.results || [];
     active = 0;
@@ -722,13 +754,20 @@ function penChips(r) {
   return chips.length ? `<div class="res-pen">${chips.join('')}</div>` : '';
 }
 
+function docBadge(docLike) {
+  if (docLike && docLike.docKind === 'rules') return { text: 'ПРВ', cls: 'rules' };
+  if (docLike && docLike.kind === 'rules') return { text: 'ПРВ', cls: 'rules' };
+  const code = String((docLike && docLike.code) || 'Закон');
+  return { text: code, cls: code.toLowerCase() };
+}
+
 function lawArticleCard(doc, a) {
   const num = String(a.num || '');
   const title = a.displayTitle || a.title || `Статья ${num}`;
-  const code = String(doc.code || 'Закон');
+  const badge = docBadge(doc);
   return `<section class="law-article" data-num="${escHtml(num)}">
     <div class="law-art-top">
-      <span class="code-badge code-${escHtml(code.toLowerCase())}">${escHtml(code)}</span>
+      <span class="code-badge code-${escHtml(badge.cls)}">${escHtml(badge.text)}</span>
       <span class="art-num">ст. ${escHtml(num)}</span>
       ${a.stars ? `<span class="res-stars">${escHtml(starsText(a.stars))}</span>` : ''}
     </div>
@@ -776,9 +815,10 @@ function renderResults(res) {
     const snipFlat = normalizeText(r.snippet || '').replace(/[^a-zа-я0-9]/g, '');
     const dupPun = punKey && snipFlat && (snipFlat.includes(punKey) || punKey.includes(snipFlat));
     const showSnip = r.snippet && !dupPun && !(snipKey && titleKey && (snipKey.startsWith(titleKey) || titleKey.startsWith(snipKey)));
+    const badge = docBadge(r);
     card.innerHTML = `
       <div class="res-top">
-        <span class="code-badge code-${escHtml((r.code || '').toLowerCase())}">${escHtml(r.code || 'Закон')}</span>
+        <span class="code-badge code-${escHtml(badge.cls)}">${escHtml(badge.text)}</span>
         ${artBit}
         ${starBit}
       </div>
@@ -786,7 +826,7 @@ function renderResults(res) {
       ${penChips(r)}
       ${showSnip ? `<div class="res-snip">${escHtml(r.snippet)}</div>` : ''}
       <div class="res-foot">
-        <span>${escHtml(r.docTitle)}</span>
+        <span>${escHtml(r.docKind === 'rules' && r.section ? r.section : r.docTitle)}</span>
         ${r.chapter ? `<span class="res-chapter">${escHtml(r.chapter)}</span>` : ''}
       </div>`;
     card.addEventListener('click', () => {
@@ -956,6 +996,7 @@ async function openDoc(id, article) {
   inLawBtn.hidden = true;
   docTitle.textContent = doc.title;
   docMeta.innerHTML = [
+    doc.kind === 'rules' && doc.section ? escHtml(doc.section) : '',
     doc.author ? escHtml(doc.author) : '',
     doc.date ? escHtml(fmtDate(doc.date)) : '',
     `<a href="#" data-url="${escHtml(doc.url)}">Открыть на форуме ↗</a>`,

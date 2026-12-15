@@ -86,6 +86,8 @@ function buildDoc(m) {
   const byStart = [...articles].sort((a, b) => a.start - b.start);
   return {
     id: m.id,
+    kind: m.kind === 'rules' ? 'rules' : 'laws',
+    section: m.section || '',
     title: m.title,
     file: m.file,
     code: code.code,
@@ -246,6 +248,8 @@ function articleSnippet(art, q, artQ) {
 function articleResult(doc, art, score, q, artQ) {
   return {
     kind: 'article',
+    docKind: doc.kind,
+    section: doc.section,
     docId: doc.id,
     docTitle: doc.title,
     code: doc.code,
@@ -293,15 +297,21 @@ function buildSearchQuery(query) {
   return { tokens, phrase: false, re: null };
 }
 
-function search(query, limit = 40) {
+function search(query, limit = 40, kindFilter) {
   const raw = String(query || '');
   const q = buildSearchQuery(raw);
   if (!q) return { query: raw, total: 0, results: [] };
+  const pool =
+    kindFilter === 'rules'
+      ? docs.filter((d) => d.kind === 'rules')
+      : kindFilter === 'laws'
+        ? docs.filter((d) => d.kind !== 'rules')
+        : docs;
 
   const artQ = law.parseArticleQuery(raw);
   if (artQ) {
     const found = [];
-    for (const doc of docs) {
+    for (const doc of pool) {
       for (const art of doc.articles) {
         let score = 0;
         if (art.num === artQ.num) score = 100000;
@@ -318,7 +328,7 @@ function search(query, limit = 40) {
   }
 
   const results = [];
-  for (const doc of docs) {
+  for (const doc of pool) {
     let docArticleHit = false;
     for (const art of doc.articles) {
       let score = 0;
@@ -379,6 +389,8 @@ function search(query, limit = 40) {
         })();
         results.push({
           kind: 'doc',
+          docKind: doc.kind,
+          section: doc.section,
           docId: doc.id,
           docTitle: doc.title,
           code: doc.code,
@@ -665,6 +677,8 @@ function docsInfo() {
   const dates = docs.map((d) => d.date).filter(Boolean).sort();
   return {
     count: docs.length,
+    lawsCount: docs.filter((d) => d.kind !== 'rules').length,
+    rulesCount: docs.filter((d) => d.kind === 'rules').length,
     updated: dates.length ? dates[dates.length - 1].slice(0, 10) : '',
     version: dataVersion,
     source: dataSource,
@@ -675,12 +689,14 @@ function docsInfo() {
 
 function setupIpc() {
   ipcMain.handle('state:get', () => ({
-    docs: docs.map((d) => ({ id: d.id, title: d.title, file: d.file, code: d.code, url: d.url, author: d.author, date: d.date, forum: d.forum })),
+    docs: docs.map((d) => ({ id: d.id, kind: d.kind, section: d.section, title: d.title, file: d.file, code: d.code, url: d.url, author: d.author, date: d.date, forum: d.forum })),
     settings: publicSettings(),
     info: docsInfo(),
   }));
 
-  ipcMain.handle('search', (_e, query, opts) => search(String(query || ''), Math.min(60, Math.max(1, (opts && opts.limit) || 40))));
+  ipcMain.handle('search', (_e, query, opts) =>
+    search(String(query || ''), Math.min(60, Math.max(1, (opts && opts.limit) || 40)), opts && opts.kind)
+  );
 
   ipcMain.handle('doc:get', async (_e, id) => {
     const d = docs.find((x) => x.id === String(id));
@@ -701,7 +717,7 @@ function setupIpc() {
       html: marked.parse(a.content || '', { gfm: true, breaks: false }),
     }));
     const introHtml = d.intro ? marked.parse(d.intro, { gfm: true, breaks: false }) : '';
-    return { id: d.id, title: d.title, code: d.code, url: d.url, author: d.author, date: d.date, html, introHtml, articles };
+    return { id: d.id, kind: d.kind, section: d.section, title: d.title, code: d.code, url: d.url, author: d.author, date: d.date, html, introHtml, articles };
   });
 
   ipcMain.handle('article:get', (_e, id, num) => {
@@ -711,7 +727,7 @@ function setupIpc() {
     if (!a) return null;
     const html = marked.parse(a.bodyMd || a.content || '', { gfm: true, breaks: false });
     return {
-      doc: { id: d.id, title: d.title, code: d.code, codeLabel: d.codeLabel, url: d.url, author: d.author, date: d.date },
+      doc: { id: d.id, kind: d.kind, section: d.section, title: d.title, code: d.code, codeLabel: d.codeLabel, url: d.url, author: d.author, date: d.date },
       article: {
         num: a.num,
         title: a.title,

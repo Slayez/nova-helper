@@ -1291,3 +1291,5 @@ mark.flash { animation: flash 1.4s ease-out; }
 #settingsBtn.has-badge:after{content:'';position:absolute;top:5px;right:5px;width:7px;height:7px;border-radius:50%;background:#ffcf6e;box-shadow:0 0 8px rgba(255,207,110,.9)}
 .primary-wide{border-color:rgba(112,224,164,.4)!important;background:rgba(46,160,90,.18)!important;color:#b9f4d2!important;font-weight:750}
 .primary-wide:disabled{opacity:.6}
+
+.code-rules { color:#bde7ff; background:rgba(56,189,248,.14); border-color:rgba(56,189,248,.34); }

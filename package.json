@@ -1,7 +1,7 @@
 {
   "name": "nova-law-helper",
   "productName": "Nova Law Helper",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Оверлей-помощник по законам штата San Andreas (Nova RP) — мгновенный локальный поиск",
   "main": "main.js",
   "author": "Nova Law Helper",
