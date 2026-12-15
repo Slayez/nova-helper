@@ -172,6 +172,20 @@
     <button id="settingsUpdate" class="ghost update-wide" title="Скачать свежую базу законов с GitHub">
       <span class="update-ico">⟳</span> Обновить законку с GitHub
     </button>
+    <div class="pop-section">
+      <div class="pop-label">Обновления хелпера</div>
+      <label class="check">
+        <input id="autoUpdateCheck" type="checkbox" checked>
+        <span>Автопроверка обновлений при запуске</span>
+      </label>
+      <button id="appCheckBtn" class="ghost update-wide" title="Проверить, есть ли новая версия хелпера на GitHub">
+        <span class="update-ico">⟳</span> Проверить обновления хелпера
+      </button>
+      <button id="appDownloadBtn" class="ghost update-wide primary-wide" hidden title="Скачать новую версию и перезапуститься">
+        ⬇ Обновить хелпер
+      </button>
+      <div class="version-line" id="appUpdateStatus"></div>
+    </div>
     <div class="version-line" id="versionLine"></div>
     <div class="pop-note">Оверлей работает поверх игры в режиме «оконный без рамки».</div>
     <div class="author-card">

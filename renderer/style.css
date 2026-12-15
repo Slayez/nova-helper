@@ -1269,3 +1269,25 @@ mark.flash { animation: flash 1.4s ease-out; }
     transition-duration: 0.001ms !important;
   }
 }
+
+/* full law: article cards like search */
+.law-doc{padding:2px 2px 6px}
+.law-intro{margin-bottom:14px}
+.law-chapter{display:flex;align-items:center;gap:10px;margin:20px 2px 10px;color:#9a8fc7;font-size:11px;font-weight:800;letter-spacing:.7px;text-transform:uppercase}
+.law-chapter:before,.law-chapter:after{content:'';height:1px;flex:1;background:linear-gradient(90deg,transparent,rgba(139,108,255,.28),transparent)}
+.law-article{border:1px solid rgba(255,255,255,.08);background:linear-gradient(180deg,rgba(255,255,255,.035),rgba(255,255,255,.015));border-radius:12px;padding:13px 15px 8px;margin:0 0 10px;transition:border-color .15s,background .15s}
+.law-article:hover{border-color:rgba(139,108,255,.28);background:rgba(139,108,255,.05)}
+.law-article.flash-block{animation:flash 1.6s ease}
+.law-art-top{display:flex;align-items:center;gap:7px;margin-bottom:5px}
+.law-art-top .res-stars{margin-left:auto}
+.law-art-title{font-size:15.5px;line-height:1.35;color:#fff;margin:2px 0 0;font-weight:780}
+.law-article .res-pen{margin-top:8px}
+.law-art-text{margin-top:8px}
+.law-art-text p{font-size:13.5px;line-height:1.65}
+.law-art-text .art-note{margin-top:10px}
+
+/* app self-update */
+#settingsBtn.has-badge{position:relative;color:#ffd76a}
+#settingsBtn.has-badge:after{content:'';position:absolute;top:5px;right:5px;width:7px;height:7px;border-radius:50%;background:#ffcf6e;box-shadow:0 0 8px rgba(255,207,110,.9)}
+.primary-wide{border-color:rgba(112,224,164,.4)!important;background:rgba(46,160,90,.18)!important;color:#b9f4d2!important;font-weight:750}
+.primary-wide:disabled{opacity:.6}

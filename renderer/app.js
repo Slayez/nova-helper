@@ -33,7 +33,9 @@ const AUTHOR_FALLBACK = { name: 'Slayez', username: 'slayez_ru', avatar: 'assets
 
 let DOCS = [];
 let INFO = { count: 0, updated: '' };
-let SETTINGS = { hotkey: 'Alt+Q', pinOnBlur: false, opacity: 0.96, theme: 'nova' };
+let SETTINGS = { hotkey: 'Alt+Q', pinOnBlur: false, opacity: 0.96, theme: 'nova', checkUpdates: true };
+let appUpdateInfo = null;
+let appUpdateBusy = false;
 let results = [];
 let query = '';
 let active = 0;
@@ -964,7 +966,7 @@ async function openDoc(id, article) {
     e.preventDefault();
     api.openUrl(doc.url);
   });
-  docBody.innerHTML = doc.html;
+  docBody.innerHTML = doc.articles && doc.articles.length ? lawDocHtml(doc) : doc.html;
   decorateNotes(docBody);
   docScroll.scrollTop = 0;
   welcome.hidden = true;
@@ -1025,6 +1027,13 @@ function highlight(root, tokens) {
 }
 
 function jumpToArticle(root, article) {
+  const direct = root.querySelector(`[data-num="${String(article).replace(/"/g, '')}"]`);
+  if (direct) {
+    direct.classList.add('flash-block');
+    direct.scrollIntoView({ block: 'center' });
+    setTimeout(() => direct.classList.remove('flash-block'), 2200);
+    return direct;
+  }
   const art = escRe(article);
   const headRe = new RegExp('^(?:статья\\s+)?' + art + '(?!\\d|\\.\\d)', 'i');
   const blocks = root.querySelectorAll('p, li, h1, h2, h3, h4, h5, h6, blockquote, td');
@@ -1083,7 +1092,83 @@ function openSettings() {
   hotkeyInput.value = SETTINGS.hotkey;
   hotkeyError.hidden = true;
   pinCheck.checked = SETTINGS.pinOnBlur;
+  const auc = $('autoUpdateCheck');
+  if (auc) auc.checked = SETTINGS.checkUpdates !== false;
   applyAppearance();
+}
+
+function setAppUpdateStatus(text) {
+  const el = $('appUpdateStatus');
+  if (el) el.textContent = text || '';
+}
+
+function applyAppUpdateInfo(info) {
+  appUpdateInfo = info && info.updateAvailable ? info : null;
+  const btn = $('appDownloadBtn');
+  if (btn) {
+    btn.hidden = !appUpdateInfo;
+    if (appUpdateInfo) btn.textContent = `⬇ Обновить хелпер до v${appUpdateInfo.version}`;
+  }
+  const gear = $('settingsBtn');
+  if (gear) gear.classList.toggle('has-badge', !!appUpdateInfo);
+  if (appUpdateInfo) {
+    setAppUpdateStatus(`Доступна версия v${appUpdateInfo.version} (у вас v${appUpdateInfo.currentVersion || ''}).`);
+  }
+}
+
+async function checkAppUpdate(manual) {
+  if (appUpdateBusy) return;
+  appUpdateBusy = true;
+  if (manual) setAppUpdateStatus('Проверяю обновления хелпера на GitHub…');
+  try {
+    const res = await api.checkAppUpdate();
+    if (!res || !res.ok) {
+      if (manual) {
+        setAppUpdateStatus(res && res.error ? res.error : 'Не удалось проверить обновления.');
+        toast('Не удалось проверить обновления хелпера');
+      }
+      return;
+    }
+    applyAppUpdateInfo(res);
+    if (manual) {
+      if (res.updateAvailable) {
+        setAppUpdateStatus(`Доступна версия v${res.version}. Нажмите «Обновить хелпер».`);
+        toast(`Доступно обновление хелпера v${res.version}`);
+      } else {
+        setAppUpdateStatus(`Установлена последняя версия (v${res.currentVersion}).`);
+        toast('Хелпер обновлён до последней версии');
+      }
+    } else if (res.updateAvailable) {
+      toast(`Доступно обновление хелпера v${res.version} — откройте настройки`);
+    }
+  } catch {
+    if (manual) setAppUpdateStatus('Не удалось проверить обновления.');
+  } finally {
+    appUpdateBusy = false;
+  }
+}
+
+async function downloadAppUpdate() {
+  if (appUpdateBusy) return;
+  appUpdateBusy = true;
+  const btn = $('appDownloadBtn');
+  if (btn) btn.disabled = true;
+  setAppUpdateStatus('Скачиваю обновление… 0%');
+  try {
+    const res = await api.downloadAppUpdate();
+    if (!res || !res.ok) {
+      setAppUpdateStatus(res && res.error ? res.error : 'Не удалось скачать обновление.');
+      toast('Не удалось обновить хелпер');
+      if (btn) btn.disabled = false;
+      return;
+    }
+    setAppUpdateStatus(`Обновление v${res.version} установлено, перезапускаюсь…`);
+  } catch {
+    setAppUpdateStatus('Не удалось скачать обновление.');
+    if (btn) btn.disabled = false;
+  } finally {
+    appUpdateBusy = false;
+  }
 }
 
 function closeSettings() {
@@ -1218,6 +1303,12 @@ $('quitBtn').addEventListener('click', () => api.quit());
 $('authorDm').addEventListener('click', () => api.openUrl(`https://discord.com/users/${AUTHOR_ID}`));
 $('updateBtn').addEventListener('click', updateLaws);
 $('settingsUpdate').addEventListener('click', updateLaws);
+$('appCheckBtn').addEventListener('click', () => checkAppUpdate(true));
+$('appDownloadBtn').addEventListener('click', downloadAppUpdate);
+$('autoUpdateCheck').addEventListener('change', (e) => {
+  SETTINGS.checkUpdates = e.target.checked;
+  api.setSettings({ checkUpdates: e.target.checked }).then((res) => { SETTINGS = res.settings; });
+});
 $('histBack').addEventListener('click', backFromHistory);
 $('histGithub').addEventListener('click', () => {
   if (histSelected) api.openUrl(histSelected.url);
@@ -1327,7 +1418,19 @@ api.onSettings((s) => {
   applyAppearance();
   pinBtn.classList.toggle('active', s.pinOnBlur);
   pinCheck.checked = s.pinOnBlur;
+  const auc = $('autoUpdateCheck');
+  if (auc) auc.checked = s.checkUpdates !== false;
 });
+
+if (api.onAppUpdateAvailable) {
+  api.onAppUpdateAvailable((info) => {
+    applyAppUpdateInfo(info);
+    toast(`Доступно обновление хелпера v${info.version} — откройте настройки`);
+  });
+}
+if (api.onAppUpdateProgress) {
+  api.onAppUpdateProgress((pct) => setAppUpdateStatus(`Скачиваю обновление… ${pct}%`));
+}
 
 /* ---------------------------------- init --------------------------------- */
 
@@ -1340,6 +1443,8 @@ async function init() {
   applyAppearance();
   pinBtn.classList.toggle('active', SETTINGS.pinOnBlur);
   pinCheck.checked = SETTINGS.pinOnBlur;
+  const aucInit = $('autoUpdateCheck');
+  if (aucInit) aucInit.checked = SETTINGS.checkUpdates !== false;
   setStatus();
   loadAuthor();
   applyTabUi();

@@ -3,6 +3,8 @@ const path = require('path');
 const fs = require('fs');
 const law = require('./lib/law-parser');
 const lawsUpdate = require('./lib/laws-update');
+const appUpdate = require('./lib/app-update');
+const { spawn } = require('child_process');
 
 const WIN_W = 1180;
 const WIN_H = 760;
@@ -10,7 +12,8 @@ const MIN_W = 900;
 const MIN_H = 520;
 const FALLBACK_HOTKEYS = ['Alt+Q', 'Ctrl+Shift+Space', 'Ctrl+Alt+H'];
 
-const DEFAULTS = { hotkey: 'Alt+Q', pinOnBlur: false, firstRun: true, opacity: 0.96, theme: 'nova' };
+const DEFAULTS = { hotkey: 'Alt+Q', pinOnBlur: false, firstRun: true, opacity: 0.96, theme: 'nova', checkUpdates: true };
+let appUpdateCache = null;
 let settings = { ...DEFAULTS };
 let win = null;
 let tray = null;
@@ -654,6 +657,7 @@ function publicSettings() {
     pinOnBlur: settings.pinOnBlur,
     opacity: settings.opacity,
     theme: settings.theme,
+    checkUpdates: settings.checkUpdates !== false,
   };
 }
 
@@ -796,6 +800,7 @@ function setupIpc() {
     if (typeof patch.theme === 'string' && ['nova', 'ocean', 'ember'].includes(patch.theme)) {
       settings.theme = patch.theme;
     }
+    if (typeof patch.checkUpdates === 'boolean') settings.checkUpdates = patch.checkUpdates;
     saveSettings();
     updateTray();
     return { settings: publicSettings(), hotkeyError };
@@ -805,6 +810,73 @@ function setupIpc() {
     quitting = true;
     app.quit();
   });
+
+  ipcMain.handle('app:check-update', async () => {
+    try {
+      const info = await appUpdate.checkForUpdate(app.getVersion());
+      appUpdateCache = info;
+      if (info.updateAvailable && win && !win.isDestroyed()) {
+        win.webContents.send('app:update-available', info);
+      }
+      return { ok: true, ...info };
+    } catch (e) {
+      return { ok: false, error: appUpdateError(e) };
+    }
+  });
+
+  ipcMain.handle('app:download-update', async () => {
+    try {
+      if (!app.isPackaged || /electron\.exe$/i.test(process.execPath)) {
+        return { ok: false, error: 'Обновление доступно только в собранной версии (.exe), не в dev-режиме.' };
+      }
+      let info = appUpdateCache;
+      if (!info || !info.updateAvailable) {
+        info = await appUpdate.checkForUpdate(app.getVersion());
+        appUpdateCache = info;
+      }
+      if (!info.updateAvailable) return { ok: false, error: 'Доступной новой версии нет.' };
+      if (!info.asset || !info.asset.url) return { ok: false, error: 'В релизе нет exe-файла для обновления.' };
+      const dest = path.join(app.getPath('temp'), info.asset.name || `NovaLawHelper-${info.version}.exe`);
+      await appUpdate.downloadAsset(info.asset.url, dest, (frac) => {
+        if (win && !win.isDestroyed()) win.webContents.send('app:update-progress', Math.round(frac * 100));
+      });
+      const target = process.execPath;
+      const scriptPath = path.join(app.getPath('userData'), 'apply-app-update.cmd');
+      const q = (p) => `"${String(p).replace(/"/g, '')}"`;
+      fs.writeFileSync(scriptPath, [
+        '@echo off',
+        'timeout /t 2 /nobreak >nul',
+        `copy /y ${q(dest)} ${q(target)} >nul`,
+        `if exist ${q(dest)} del ${q(dest)}`,
+        `start "" ${q(target)}`,
+        'del "%~f0"',
+        '',
+      ].join('\r\n'));
+      spawn('cmd.exe', ['/c', scriptPath], { detached: true, stdio: 'ignore' }).unref();
+      quitting = true;
+      setTimeout(() => app.quit(), 400);
+      return { ok: true, applying: true, version: info.version };
+    } catch (e) {
+      return { ok: false, error: appUpdateError(e) };
+    }
+  });
+}
+
+function appUpdateError(e) {
+  const msg = String((e && e.message) || e || '');
+  if (/fetch|network|ECONN|ENOTFOUND|timed?\s?out|socket/i.test(msg)) return 'Нет связи с GitHub. Проверьте интернет и попробуйте ещё раз.';
+  if (/403|rate limit/i.test(msg)) return 'GitHub временно ограничил запросы. Попробуйте позже.';
+  return msg || 'Не удалось проверить обновления.';
+}
+
+async function autoCheckAppUpdate() {
+  try {
+    const info = await appUpdate.checkForUpdate(app.getVersion());
+    appUpdateCache = info;
+    if (info.updateAvailable && win && !win.isDestroyed()) {
+      win.webContents.send('app:update-available', info);
+    }
+  } catch {}
 }
 
 /* --------------------------------- init ---------------------------------- */
@@ -817,6 +889,9 @@ async function init() {
   setupIpc();
   createWindow();
   createTray();
+  if (settings.checkUpdates !== false) {
+    setTimeout(autoCheckAppUpdate, 4000);
+  }
   if (!registerHotkey(settings.hotkey)) {
     for (const alt of FALLBACK_HOTKEYS) {
       if (alt !== settings.hotkey && registerHotkey(alt)) {
