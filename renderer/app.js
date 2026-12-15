@@ -755,7 +755,8 @@ function clipLine(s, max = 58) {
 
 function penChips(r) {
   const chips = [];
-  if (r.punishment) chips.push(`<span class="pen-chip">${escHtml(clipLine(r.punishment, 64))}</span>`);
+  const puns = r.punishments && r.punishments.length ? r.punishments : r.punishment ? [r.punishment] : [];
+  puns.forEach((p) => chips.push(`<span class="pen-chip">${escHtml(clipLine(p, 64))}</span>`));
   if (r.fine && !(r.punishment || '').includes(r.fine)) chips.push(`<span class="pen-chip fine">${escHtml(r.fine)}</span>`);
   if (r.term) chips.push(`<span class="pen-chip term">≈ ${escHtml(r.term.text)}</span>`);
   if (r.stars) chips.push(`<span class="pen-chip ban">${escHtml(starsText(r.stars))} запрет ${BAN_YEARS[r.stars] || '—'} лет</span>`);
@@ -774,6 +775,15 @@ function lawArticleCard(doc, a) {
   const num = String(a.num || '');
   const title = a.displayTitle || a.title || `Статья ${num}`;
   const badge = docBadge(doc);
+  /* Тело иногда совпадает с заголовком (статья целиком в одной строке) — не дублируем. */
+  let bodyHtml = '';
+  if (a.html) {
+    const tmp = document.createElement('div');
+    tmp.innerHTML = a.html;
+    const bodyText = normalizeText(tmp.textContent || '').replace(/[^a-zа-я0-9]/g, '');
+    const titleText = normalizeText(title).replace(/[^a-zа-я0-9]/g, '');
+    if (!(bodyText && titleText && bodyText === titleText)) bodyHtml = a.html;
+  }
   return `<section class="law-article" data-num="${escHtml(num)}">
     <div class="law-art-top">
       <span class="code-badge code-${escHtml(badge.cls)}">${escHtml(badge.text)}</span>
@@ -782,7 +792,7 @@ function lawArticleCard(doc, a) {
     </div>
     <h3 class="law-art-title">${escHtml(title)}</h3>
     ${penChips(a)}
-    ${a.html ? `<div class="markdown law-art-text">${a.html}</div>` : ''}
+    ${bodyHtml ? `<div class="markdown law-art-text">${bodyHtml}</div>` : ''}
   </section>`;
 }
 
@@ -935,6 +945,12 @@ function decorateNotes(root) {
     wrap.className = 'art-note';
     p.parentNode.insertBefore(wrap, p);
     wrap.appendChild(p);
+    /* «Пояснение:» без текста + следующий абзац/список — это один блок примечания. */
+    const labelOnly = text.replace(/^(Примечание|Примечания|Комментарий|Комментарии|Пояснение)\s*[:—–-]?\s*$/i, '') === '';
+    if (labelOnly) {
+      const next = wrap.nextElementSibling;
+      if (next && ['P', 'UL', 'OL', 'BLOCKQUOTE'].includes(next.tagName)) wrap.appendChild(next);
+    }
   });
 }
 
@@ -957,10 +973,11 @@ async function openArticle(id, num) {
   });
 
   const blocks = [];
-  if (article.punishment) {
+  const puns = article.punishments && article.punishments.length ? article.punishments : article.punishment ? [article.punishment] : [];
+  if (puns.length) {
     blocks.push(`<div class="art-row punish">
-      <span class="art-label">Наказание</span>
-      <div class="art-value">${escHtml(article.punishment)}</div>
+      <span class="art-label">Наказание${puns.length > 1 ? 'я' : ''}</span>
+      ${puns.map((p) => `<div class="art-value pun-item">${escHtml(p)}</div>`).join('')}
       ${article.term ? `<div class="art-hint">≈ ${escHtml(article.term.text)} реального времени${article.term.source ? ` (${escHtml(article.term.source)})` : ''}</div>` : ''}
     </div>`);
   }

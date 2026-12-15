@@ -1312,3 +1312,7 @@ mark.flash { animation: flash 1.4s ease-out; }
   border: 0;
   background: #101319;
 }
+
+/* Несколько наказаний в одной статье — отдельными строками, не одним блоком */
+.art-row .pun-item + .pun-item { margin-top: 6px; padding-top: 6px; border-top: 1px dashed rgba(255,255,255,.14); }
+.art-value.pun-item { font-weight: 650; }

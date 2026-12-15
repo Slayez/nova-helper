@@ -335,6 +335,7 @@ function articleResult(doc, art, score, q, artQ) {
     stars: art.stars,
     banDays: art.banDays,
     punishment: art.punishment,
+    punishments: art.punishments && art.punishments.length ? art.punishments : art.punishment ? [art.punishment] : [],
     fine: art.fine,
     term: art.term,
     snippet: articleSnippet(art, q, artQ),
@@ -801,10 +802,11 @@ function setupIpc() {
       stars: a.stars,
       banDays: a.banDays,
       punishment: a.punishment,
+      punishments: a.punishments && a.punishments.length ? a.punishments : a.punishment ? [a.punishment] : [],
       fine: a.fine,
       term: a.term,
       starRule: a.starRule,
-      html: marked.parse(a.content || '', { gfm: true, breaks: false }),
+      html: marked.parse(a.bodyMd || a.content || '', { gfm: true, breaks: false }),
     }));
     const introHtml = d.intro ? marked.parse(d.intro, { gfm: true, breaks: false }) : '';
     return { id: d.id, kind: d.kind, section: d.section, title: d.title, code: d.code, url: d.url, author: d.author, date: d.date, html, introHtml, articles };
@@ -826,6 +828,7 @@ function setupIpc() {
         stars: a.stars,
         banDays: a.banDays,
         punishment: a.punishment,
+        punishments: a.punishments && a.punishments.length ? a.punishments : a.punishment ? [a.punishment] : [],
         fine: a.fine,
         term: a.term,
         starRule: a.starRule,
