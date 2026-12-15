@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self'; connect-src https://japi.rest">
+<title>Nova Law Helper</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="app" id="app">
+  <div class="bg-glow"></div>
+
+  <header class="top">
+    <div class="brand">
+      <div class="logo">
+        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3v18M4 21h16M6 7h12M6 7l-3 6a3 3 0 0 0 6 0L6 7zm12 0-3 6a3 3 0 0 0 6 0l-3-6z"/>
+        </svg>
+      </div>
+      <div class="brand-text">
+        <b>Nova Law</b>
+        <span>законы под рукой</span>
+      </div>
+    </div>
+
+    <div class="searchbox" id="searchbox">
+      <svg class="search-ico" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+        <circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.6-3.6"></path>
+      </svg>
+      <input id="q" type="text" autocomplete="off" spellcheck="false" placeholder="Поиск по законодательству — обыск, статья 6.2, задержание…">
+      <button id="clearBtn" class="clear" hidden title="Очистить">✕</button>
+      <kbd id="hotkeyKbd" class="hotkey">Alt+Q</kbd>
+    </div>
+
+    <div class="tools">
+      <button id="pinBtn" class="tool" title="Не скрывать при потере фокуса">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5M9 3h6l-1 7 4 3v2H6v-2l4-3-1-7z"/></svg>
+      </button>
+      <button id="settingsBtn" class="tool" title="Настройки">
+        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+      </button>
+      <button id="closeBtn" class="tool close" title="Скрыть (Esc)">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <main class="body">
+    <aside class="panel list-panel" id="listPanel">
+      <div class="list-head">
+        <span id="listTitle">Законодательная база</span>
+        <span id="listCount" class="muted"></span>
+      </div>
+      <div id="list" class="list-scroll" tabindex="0"></div>
+    </aside>
+
+    <div class="divider"></div>
+
+    <section class="panel doc-panel">
+      <div id="welcome" class="welcome">
+        <div class="welcome-logo">
+          <svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3v18M4 21h16M6 7h12M6 7l-3 6a3 3 0 0 0 6 0L6 7zm12 0-3 6a3 3 0 0 0 6 0l-3-6z"/>
+          </svg>
+        </div>
+        <h2>Поиск по законам San Andreas</h2>
+        <p id="welcomeSub">Введите запрос — или начните с одного из примеров.</p>
+        <div class="chips" id="exampleChips">
+          <button data-q="обыск">обыск</button>
+          <button data-q="задержание">задержание</button>
+          <button data-q="статья 6.2">статья 6.2</button>
+          <button data-q="ордер">ордер</button>
+          <button data-q="применение оружия">применение оружия</button>
+          <button data-q="права задержанного">права задержанного</button>
+        </div>
+        <div class="welcome-hints">
+          <div><kbd>↑</kbd><kbd>↓</kbd> — выбор</div>
+          <div><kbd>Enter</kbd> — открыть документ</div>
+          <div><kbd>Esc</kbd> — скрыть оверлей</div>
+          <div><kbd id="welcomeHotkey">Alt+Q</kbd> — показать снова</div>
+        </div>
+      </div>
+
+      <div id="docView" class="doc-view" hidden>
+        <div class="doc-head">
+          <div class="doc-head-text">
+            <h1 id="docTitle"></h1>
+            <div class="doc-meta" id="docMeta"></div>
+          </div>
+          <div class="doc-actions">
+            <button id="copyDocBtn" class="ghost" title="Скопировать текст документа">Копировать</button>
+            <button id="forumBtn" class="ghost" title="Открыть тему на форуме">Форум ↗</button>
+            <button id="backBtn" class="ghost icon" title="Назад (Esc)">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="doc-scroll" id="docScroll">
+          <article id="docBody" class="markdown"></article>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <div class="hints">
+      <span><kbd>↑</kbd><kbd>↓</kbd> выбор</span>
+      <span><kbd>Enter</kbd> открыть</span>
+      <span><kbd>Esc</kbd> скрыть</span>
+    </div>
+    <div class="status" id="status"></div>
+  </footer>
+
+  <div id="settingsPop" class="pop" hidden>
+    <div class="pop-title">Настройки</div>
+    <label class="field">
+      <span>Горячая клавиша</span>
+      <input id="hotkeyInput" type="text" readonly value="Alt+Q" spellcheck="false">
+    </label>
+    <div class="pop-error" id="hotkeyError" hidden></div>
+    <label class="check">
+      <input id="pinCheck" type="checkbox">
+      <span>Не скрывать при потере фокуса</span>
+    </label>
+    <div class="pop-note">Оверлей работает поверх игры в режиме «оконный без рамки».</div>
+    <div class="author-card">
+      <img id="authorAvatar" class="author-avatar" src="assets/author.png" alt="Автор">
+      <div class="author-info">
+        <span class="author-label">Автор программы</span>
+        <b id="authorName">Slayez</b>
+        <span id="authorTag" class="author-tag">@slayez_ru</span>
+      </div>
+      <button id="authorDm" class="ghost small" title="Открыть профиль в Discord">Написать</button>
+    </div>
+    <div class="pop-actions">
+      <button id="quitBtn" class="ghost danger">Выход</button>
+      <button id="closeSettings" class="ghost">Готово</button>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" hidden></div>
+</div>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,715 @@
+const { app, BrowserWindow, globalShortcut, ipcMain, screen, shell, Tray, Menu, clipboard, nativeImage, dialog } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const law = require('./lib/law-parser');
+
+const WIN_W = 1180;
+const WIN_H = 760;
+const MIN_W = 900;
+const MIN_H = 520;
+const FALLBACK_HOTKEYS = ['Alt+Q', 'Ctrl+Shift+Space', 'Ctrl+Alt+H'];
+
+const DEFAULTS = { hotkey: 'Alt+Q', pinOnBlur: false, firstRun: true };
+let settings = { ...DEFAULTS };
+let win = null;
+let tray = null;
+let marked = null;
+let docs = [];
+let visible = false;
+let quitting = false;
+let zoom = 1;
+let blurTimer = null;
+
+/* ------------------------------- settings ------------------------------- */
+
+function settingsPath() {
+  return path.join(app.getPath('userData'), 'settings.json');
+}
+function loadSettings() {
+  try {
+    settings = { ...DEFAULTS, ...JSON.parse(fs.readFileSync(settingsPath(), 'utf8')) };
+  } catch {
+    settings = { ...DEFAULTS };
+  }
+}
+function saveSettings() {
+  try {
+    fs.mkdirSync(path.dirname(settingsPath()), { recursive: true });
+    fs.writeFileSync(settingsPath(), JSON.stringify(settings, null, 2));
+  } catch {}
+}
+
+/* --------------------------------- data --------------------------------- */
+
+const DATA_DIR = path.join(__dirname, 'data');
+
+function normalize(s) {
+  return s.toLowerCase().replace(/ё/g, 'е').replace(/\u00a0/g, ' ').replace(/\u200b/g, '');
+}
+
+function stripHeader(md, posts) {
+  let body = md
+    .replace(/^# [^\n]*\r?\n\r?\n- Источник:[\s\S]*?\r?\n---\r?\n\r?\n/, '')
+    .replace(/\r\n/g, '\n');
+  if (Number(posts) === 1) {
+    body = body.replace(/^## [^\n]*\n\n/, '');
+  } else {
+    body = body.replace(/^## (.+?) \((\d{4})-(\d{2})-(\d{2})T[^)]*\)$/gm, (_m, name, y, mo, d) => `#### Пост · ${name} · ${d}.${mo}.${y}`);
+  }
+  return body;
+}
+
+function findArticles(normBody) {
+  const out = [];
+  const re = /статья\s+(\d+(?:\.\d+)*)|\*\*(\d+(?:\.\d+)+)\.?\*\*/g;
+  let m;
+  while ((m = re.exec(normBody))) out.push({ num: m[1] || m[2], start: m.index });
+  return out;
+}
+
+function loadDocs() {
+  const meta = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'meta.json'), 'utf8'));
+  docs = meta.map((m) => {
+    const raw = fs.readFileSync(path.join(DATA_DIR, m.file), 'utf8');
+    const body = stripHeader(raw, m.posts);
+    const parsed = law.parseDocument(body, m);
+    const code = law.codeFor(m.title);
+    const articles = parsed.articles.map((a) => ({
+      ...a,
+      normText: law.normalize(`${a.title} ${a.chapter} ${a.text}`),
+      normTitle: law.normalize(a.title),
+    }));
+    const byStart = [...articles].sort((a, b) => a.start - b.start);
+    return {
+      id: m.id,
+      title: m.title,
+      code: code.code,
+      codeLabel: code.label,
+      codeOrder: code.order,
+      url: m.url,
+      author: m.author,
+      date: m.date,
+      forum: m.forum,
+      chars: m.chars,
+      body,
+      intro: parsed.intro,
+      normTitle: normalize(m.title),
+      normBody: normalize(body),
+      articles,
+      articlesByStart: byStart,
+    };
+  });
+}
+
+function articleAt(doc, offset) {
+  const a = doc.articlesByStart || [];
+  let res = null;
+  for (const art of a) {
+    if (art.start <= offset) res = art;
+    else break;
+  }
+  return res ? res.num : null;
+}
+
+function escapeRe(s) {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function countStarts(text, token) {
+  const re = new RegExp('(^|[^\\p{L}\\p{N}])' + escapeRe(token), 'gu');
+  let n = 0;
+  while (re.exec(text)) n++;
+  return n;
+}
+
+function collectOffsets(text, token, limit = 200) {
+  const out = [];
+  const re = new RegExp('(^|[^\\p{L}\\p{N}])(' + escapeRe(token) + ')', 'gu');
+  let m;
+  while ((m = re.exec(text)) && out.length < limit) {
+    out.push(m.index + m[1].length);
+    re.lastIndex = m.index + m[1].length + 1;
+  }
+  return out;
+}
+
+function cleanSnippet(s) {
+  return s
+    .replace(/[*_`>#]+/g, '')
+    .replace(/\\/g, '')
+    .replace(/Пост · .+? · \d{2}\.\d{2}\.\d{4}\s*/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function clipText(s, max = 260) {
+  const t = cleanSnippet(String(s || ''));
+  if (t.length <= max) return t;
+  const cut = t.slice(0, max);
+  const sp = cut.lastIndexOf(' ');
+  return (sp > 40 ? cut.slice(0, sp) : cut).replace(/[,;:.\s]+$/, '') + '…';
+}
+
+function numericCompare(a, b) {
+  const an = String(a || '').split('.').map(Number);
+  const bn = String(b || '').split('.').map(Number);
+  for (let i = 0; i < Math.max(an.length, bn.length); i++) {
+    const d = (an[i] || 0) - (bn[i] || 0);
+    if (d) return d;
+  }
+  return 0;
+}
+
+function snippetFromText(text, idx, before = 110, after = 220) {
+  let start = Math.max(0, idx - before);
+  let end = Math.min(text.length, idx + after);
+  if (start > 0) {
+    const sp = text.indexOf(' ', start);
+    if (sp > 0 && sp < idx) start = sp + 1;
+  }
+  if (end < text.length) {
+    const sp = text.lastIndexOf(' ', end);
+    if (sp > idx) end = sp;
+  }
+  return (start > 0 ? '… ' : '') + cleanSnippet(text.slice(start, end)) + (end < text.length ? ' …' : '');
+}
+
+function articleSnippet(art, q, artQ) {
+  if (artQ) return clipText(art.punishment || art.text || art.title, 240);
+  const text = art.text || '';
+  let idx = -1;
+  if (q.phrase) {
+    q.re.lastIndex = 0;
+    const m = q.re.exec(law.normalize(text));
+    if (m) idx = m.index;
+  } else {
+    const low = law.normalize(text);
+    for (const t of q.tokens) {
+      const i = low.indexOf(t);
+      if (i >= 0 && (idx < 0 || i < idx)) idx = i;
+    }
+  }
+  if (idx < 0) return clipText(art.punishment || text, 240);
+  return snippetFromText(text, idx, 35, 210);
+}
+
+function articleResult(doc, art, score, q, artQ) {
+  return {
+    kind: 'article',
+    docId: doc.id,
+    docTitle: doc.title,
+    code: doc.code,
+    codeLabel: doc.codeLabel,
+    codeOrder: doc.codeOrder,
+    url: doc.url,
+    date: doc.date,
+    num: art.num,
+    title: art.title,
+    chapter: art.chapter,
+    tag: art.tag,
+    stars: art.stars,
+    banDays: art.banDays,
+    punishment: art.punishment,
+    fine: art.fine,
+    term: art.term,
+    snippet: articleSnippet(art, q, artQ),
+    score,
+  };
+}
+
+function snippetAround(doc, offset) {
+  let start = Math.max(0, offset - 110);
+  let end = Math.min(doc.body.length, offset + 220);
+  if (start > 0) {
+    const sp = doc.body.indexOf(' ', start);
+    if (sp > 0 && sp < offset) start = sp + 1;
+  }
+  if (end < doc.body.length) {
+    const sp = doc.body.lastIndexOf(' ', end);
+    if (sp > offset) end = sp;
+  }
+  return (start > 0 ? '… ' : '') + cleanSnippet(doc.body.slice(start, end)) + (end < doc.body.length ? ' …' : '');
+}
+
+function buildSearchQuery(query) {
+  const raw = normalize(query).trim();
+  const tokens = raw.match(/[\p{L}\p{N}]+/gu) || [];
+  if (!tokens.length) return null;
+  const phrase = /\d+[.,]\d+/.test(raw) || /статья\s*\d/.test(raw);
+  if (phrase) {
+    const re = new RegExp(tokens.map(escapeRe).join('[\\s.,:()\\-–—]{0,3}'), 'gu');
+    return { tokens, phrase: true, re };
+  }
+  return { tokens, phrase: false, re: null };
+}
+
+function search(query, limit = 40) {
+  const raw = String(query || '');
+  const q = buildSearchQuery(raw);
+  if (!q) return { query: raw, total: 0, results: [] };
+
+  const artQ = law.parseArticleQuery(raw);
+  if (artQ) {
+    const found = [];
+    for (const doc of docs) {
+      for (const art of doc.articles) {
+        let score = 0;
+        if (art.num === artQ.num) score = 100000;
+        else if (artQ.prefix && art.num.startsWith(artQ.num + '.')) score = 90000;
+        if (!score) continue;
+        found.push(articleResult(doc, art, score, q, artQ));
+      }
+    }
+    if (found.length) {
+      found.sort((a, b) => b.score - a.score || a.codeOrder - b.codeOrder || numericCompare(a.num, b.num));
+      return { query: raw, total: found.length, results: found.slice(0, limit), articleQuery: artQ.num };
+    }
+    // Если такой статьи нет — обычный текстовый поиск ниже.
+  }
+
+  const results = [];
+  for (const doc of docs) {
+    let docArticleHit = false;
+    for (const art of doc.articles) {
+      let score = 0;
+      if (q.phrase) {
+        q.re.lastIndex = 0;
+        const titleHit = q.re.test(art.normTitle);
+        q.re.lastIndex = 0;
+        const textHit = q.re.test(art.normText);
+        if (!titleHit && !textHit) continue;
+        score = (titleHit ? 120 : 0) + (textHit ? 30 : 0);
+      } else {
+        let ok = true;
+        for (const t of q.tokens) {
+          const inTitle = countStarts(art.normTitle, t);
+          const inText = countStarts(art.normText, t);
+          if (!inTitle && !inText) {
+            ok = false;
+            break;
+          }
+          score += inTitle * 34 + Math.min(inText, 10);
+        }
+        if (!ok) continue;
+      }
+      if (art.punitive) score += 4;
+      if (art.stars) score += art.stars * 2;
+      if (art.chapter && q.tokens.some((t) => law.normalize(art.chapter).includes(t))) score += 3;
+      foundPush(results, articleResult(doc, art, score, q, null));
+      docArticleHit = true;
+    }
+
+    if (!docArticleHit) {
+      // Текст во вступлении/шапке документа, не попавший ни в одну статью.
+      let score = 0;
+      let ok = true;
+      if (q.phrase) {
+        q.re.lastIndex = 0;
+        if (!q.re.test(doc.normBody)) ok = false;
+        else score = 10;
+      } else {
+        for (const t of q.tokens) {
+          const n = countStarts(doc.normBody, t);
+          if (!n) {
+            ok = false;
+            break;
+          }
+          score += Math.min(n, 20);
+        }
+      }
+      if (ok) {
+        const off = q.phrase ? (() => { q.re.lastIndex = 0; const m = q.re.exec(doc.normBody); return m ? m.index : 0; })() : (() => {
+          const low = doc.normBody;
+          let i = -1;
+          for (const t of q.tokens) {
+            const p = low.indexOf(t);
+            if (p >= 0 && (i < 0 || p < i)) i = p;
+          }
+          return i < 0 ? 0 : i;
+        })();
+        results.push({
+          kind: 'doc',
+          docId: doc.id,
+          docTitle: doc.title,
+          code: doc.code,
+          codeLabel: doc.codeLabel,
+          codeOrder: doc.codeOrder,
+          url: doc.url,
+          date: doc.date,
+          num: null,
+          title: doc.title,
+          chapter: '',
+          stars: 0,
+          snippet: snippetAround(doc, off),
+          score,
+        });
+      }
+    }
+  }
+
+  results.sort((a, b) => b.score - a.score || a.codeOrder - b.codeOrder || numericCompare(a.num, b.num));
+  return { query: raw, total: results.length, results: results.slice(0, limit), articleQuery: artQ ? artQ.num : null };
+}
+
+function foundPush(arr, item) {
+  arr.push(item);
+}
+
+/* -------------------------------- windows -------------------------------- */
+
+function scaleForDisplay(display) {
+  const k = Math.min(display.size.width / 1920, display.size.height / 1080);
+  return Math.round(Math.min(2, Math.max(1, k)) * 100) / 100;
+}
+
+function placeWindow() {
+  if (!win || win.isDestroyed()) return;
+  const cursor = screen.getCursorScreenPoint();
+  const display = screen.getDisplayNearestPoint(cursor);
+  zoom = scaleForDisplay(display);
+  win.webContents.setZoomFactor(zoom);
+  const area = display.workArea;
+  // window bounds are in DIP; divide design size by zoom so the layout keeps its CSS width
+  const w = Math.min(Math.round(WIN_W * zoom), area.width - 40);
+  const h = Math.min(Math.round(WIN_H * zoom), area.height - 40);
+  const x = Math.round(area.x + (area.width - w) / 2);
+  const y = Math.round(area.y + (area.height - h) / 2);
+  win.setMinimumSize(Math.round(MIN_W * zoom), Math.round(MIN_H * zoom));
+  win.setBounds({ x, y, width: w, height: h });
+}
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: WIN_W,
+    height: WIN_H,
+    minWidth: MIN_W,
+    minHeight: MIN_H,
+    show: false,
+    frame: false,
+    transparent: true,
+    resizable: true,
+    movable: true,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    roundedCorners: false,
+    hasShadow: false,
+    thickFrame: false,
+    title: 'Nova Law Helper',
+    icon: path.join(__dirname, 'assets', 'icon.png'),
+    backgroundColor: '#00000000',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      sandbox: false,
+      contextIsolation: true,
+      nodeIntegration: false,
+      spellcheck: false,
+      devTools: true,
+      backgroundThrottling: false,
+      zoomFactor: 1,
+    },
+  });
+  win.removeMenu();
+  win.setAlwaysOnTop(true, 'screen-saver');
+  win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+  win.once('ready-to-show', () => {
+    placeWindow();
+    hideWindow();
+    if (settings.firstRun) {
+      settings.firstRun = false;
+      saveSettings();
+      setTimeout(showWindow, 400);
+    }
+    const shotArg = process.argv.find((a) => a.startsWith('--shot='));
+    if (shotArg) {
+      const out = shotArg.slice(7);
+      const qArg = process.argv.find((a) => a.startsWith('--query='));
+      const clickArg = process.argv.find((a) => a.startsWith('--click='));
+      setTimeout(showWindow, 300);
+      setTimeout(async () => {
+        if (qArg && win && !win.isDestroyed()) {
+          const qv = qArg.slice(8);
+          await win.webContents.executeJavaScript(
+            `(() => { const q = document.getElementById('q'); q.value = ${JSON.stringify(qv)}; q.dispatchEvent(new Event('input')); })()`
+          );
+          await new Promise((r) => setTimeout(r, 800));
+        }
+        if (clickArg && win && !win.isDestroyed()) {
+          await win.webContents.executeJavaScript(
+            `(() => { const el = document.querySelector(${JSON.stringify(clickArg.slice(8))}); if (el) el.click(); })()`
+          );
+          await new Promise((r) => setTimeout(r, 900));
+        }
+      }, 1500);
+      setTimeout(async () => {
+        try {
+          const img = await win.webContents.capturePage();
+          fs.writeFileSync(out, img.toPNG());
+          console.log('shot saved', out, img.getSize());
+        } catch (e) {
+          console.error('shot failed', e);
+        }
+        quitting = true;
+        app.quit();
+      }, qArg || clickArg ? 4200 : 1200);
+    }
+  });
+  win.on('blur', () => {
+    if (quitting || !visible || settings.pinOnBlur) return;
+    if (win.webContents.isDevToolsFocused()) return;
+    clearTimeout(blurTimer);
+    blurTimer = setTimeout(() => {
+      if (!win || win.isDestroyed() || !visible || settings.pinOnBlur) return;
+      hideWindow();
+    }, 120);
+  });
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:/i.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  win.webContents.on('will-navigate', (e, url) => {
+    if (!url.startsWith('file:')) {
+      e.preventDefault();
+      if (/^https?:/i.test(url)) shell.openExternal(url);
+    }
+  });
+  win.webContents.on('context-menu', (e, params) => {
+    const items = [];
+    if (params.isEditable) {
+      items.push({ label: 'Вырезать', role: 'cut', enabled: params.editFlags.canCut });
+      items.push({ label: 'Копировать', role: 'copy', enabled: params.editFlags.canCopy });
+      items.push({ label: 'Вставить', role: 'paste', enabled: params.editFlags.canPaste });
+      items.push({ type: 'separator' });
+      items.push({ label: 'Выделить всё', role: 'selectAll' });
+    } else if (params.selectionText) {
+      items.push({ label: 'Копировать', role: 'copy' });
+    }
+    if (items.length) Menu.buildFromTemplate(items).popup({ window: win });
+  });
+  return win;
+}
+
+function showWindow() {
+  if (!win || win.isDestroyed()) return;
+  clearTimeout(blurTimer);
+  placeWindow();
+  if (!win.isVisible()) win.showInactive();
+  win.setAlwaysOnTop(true, 'screen-saver');
+  win.setIgnoreMouseEvents(false);
+  win.setOpacity(1);
+  app.focus({ steal: true });
+  win.focus();
+  visible = true;
+  win.webContents.send('window:shown');
+}
+
+function hideWindow() {
+  if (!win || win.isDestroyed()) return;
+  clearTimeout(blurTimer);
+  visible = false;
+  win.setOpacity(0);
+  win.setIgnoreMouseEvents(true);
+  win.setAlwaysOnTop(false);
+  if (win.isFocused()) win.blur();
+  win.webContents.send('window:hidden');
+}
+
+function toggleWindow() {
+  if (visible) hideWindow();
+  else showWindow();
+}
+
+/* -------------------------------- hotkeys -------------------------------- */
+
+function registerHotkey(accelerator) {
+  try {
+    globalShortcut.unregisterAll();
+  } catch {}
+  let ok = false;
+  try {
+    ok = globalShortcut.register(accelerator, toggleWindow);
+  } catch {
+    ok = false;
+  }
+  if (!ok) {
+    try {
+      globalShortcut.register(settings.hotkey, toggleWindow);
+    } catch {}
+    return false;
+  }
+  return true;
+}
+
+function applyHotkey(hotkey) {
+  const prev = settings.hotkey;
+  if (registerHotkey(hotkey)) {
+    settings.hotkey = hotkey;
+    saveSettings();
+    updateTray();
+    return { ok: true, hotkey };
+  }
+  registerHotkey(prev);
+  return { ok: false, error: 'Не удалось назначить «' + hotkey + '» — возможно, клавиша занята другой программой.' };
+}
+
+/* --------------------------------- tray ---------------------------------- */
+
+function iconPath() {
+  return path.join(__dirname, 'assets', 'icon.png');
+}
+
+function updateTray() {
+  if (!tray) return;
+  tray.setToolTip('Nova Law Helper — ' + settings.hotkey);
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: 'Открыть (' + settings.hotkey + ')', click: showWindow },
+      { type: 'separator' },
+      {
+        label: 'Не скрывать при потере фокуса',
+        type: 'checkbox',
+        checked: settings.pinOnBlur,
+        click: (item) => {
+          settings.pinOnBlur = item.checked;
+          saveSettings();
+          if (win) win.webContents.send('settings:changed', publicSettings());
+        },
+      },
+      { label: 'Выход', click: () => { quitting = true; app.quit(); } },
+    ])
+  );
+}
+
+function createTray() {
+  try {
+    const img = nativeImage.createFromPath(iconPath());
+    tray = new Tray(img.isEmpty() ? nativeImage.createEmpty() : img.resize({ width: 16, height: 16 }));
+    tray.on('click', toggleWindow);
+    updateTray();
+  } catch {}
+}
+
+/* -------------------------------- helpers -------------------------------- */
+
+function publicSettings() {
+  return { hotkey: settings.hotkey, pinOnBlur: settings.pinOnBlur };
+}
+
+function docsInfo() {
+  const dates = docs.map((d) => d.date).filter(Boolean).sort();
+  return { count: docs.length, updated: dates.length ? dates[dates.length - 1].slice(0, 10) : '' };
+}
+
+/* --------------------------------- ipc ----------------------------------- */
+
+function setupIpc() {
+  ipcMain.handle('state:get', () => ({
+    docs: docs.map((d) => ({ id: d.id, title: d.title, code: d.code, url: d.url, author: d.author, date: d.date, forum: d.forum })),
+    settings: publicSettings(),
+    info: docsInfo(),
+  }));
+
+  ipcMain.handle('search', (_e, query, opts) => search(String(query || ''), Math.min(60, Math.max(1, (opts && opts.limit) || 40))));
+
+  ipcMain.handle('doc:get', async (_e, id) => {
+    const d = docs.find((x) => x.id === String(id));
+    if (!d) return null;
+    const html = marked.parse(d.body, { gfm: true, breaks: false });
+    return { id: d.id, title: d.title, code: d.code, url: d.url, author: d.author, date: d.date, html };
+  });
+
+  ipcMain.handle('article:get', (_e, id, num) => {
+    const d = docs.find((x) => x.id === String(id));
+    if (!d) return null;
+    const a = d.articles.find((x) => x.num === String(num));
+    if (!a) return null;
+    const html = marked.parse(a.bodyMd || a.content || '', { gfm: true, breaks: false });
+    return {
+      doc: { id: d.id, title: d.title, code: d.code, codeLabel: d.codeLabel, url: d.url, author: d.author, date: d.date },
+      article: {
+        num: a.num,
+        title: a.title,
+        chapter: a.chapter,
+        tag: a.tag,
+        stars: a.stars,
+        banDays: a.banDays,
+        punishment: a.punishment,
+        fine: a.fine,
+        term: a.term,
+        starRule: a.starRule,
+      },
+      html,
+    };
+  });
+
+  ipcMain.handle('clipboard:write', (_e, text) => {
+    clipboard.writeText(String(text || ''));
+    return true;
+  });
+
+  ipcMain.handle('open:url', (_e, url) => {
+    if (/^https?:/i.test(String(url || ''))) shell.openExternal(String(url));
+    return true;
+  });
+
+  ipcMain.handle('window:hide', () => hideWindow());
+
+  ipcMain.handle('settings:get', () => publicSettings());
+
+  ipcMain.handle('settings:set', (_e, patch) => {
+    if (!patch || typeof patch !== 'object') return { settings: publicSettings() };
+    let hotkeyError = null;
+    if (typeof patch.hotkey === 'string' && patch.hotkey.trim() && patch.hotkey !== settings.hotkey) {
+      const res = applyHotkey(patch.hotkey.trim());
+      if (!res.ok) hotkeyError = res.error;
+    }
+    if (typeof patch.pinOnBlur === 'boolean') settings.pinOnBlur = patch.pinOnBlur;
+    saveSettings();
+    updateTray();
+    return { settings: publicSettings(), hotkeyError };
+  });
+
+  ipcMain.handle('app:quit', () => {
+    quitting = true;
+    app.quit();
+  });
+}
+
+/* --------------------------------- init ---------------------------------- */
+
+async function init() {
+  const markedMod = await import('marked');
+  marked = markedMod.marked || markedMod;
+  loadSettings();
+  loadDocs();
+  setupIpc();
+  createWindow();
+  createTray();
+  if (!registerHotkey(settings.hotkey)) {
+    for (const alt of FALLBACK_HOTKEYS) {
+      if (alt !== settings.hotkey && registerHotkey(alt)) {
+        settings.hotkey = alt;
+        saveSettings();
+        updateTray();
+        break;
+      }
+    }
+  }
+  // keep zoom in sync with the display under the cursor
+  screen.on('display-metrics-changed', () => {
+    if (visible) placeWindow();
+  });
+}
+
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => showWindow());
+  app.on('window-all-closed', () => {});
+  app.on('will-quit', () => globalShortcut.unregisterAll());
+  app.whenReady().then(init);
+}

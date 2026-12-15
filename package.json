@@ -1,0 +1,43 @@
+{
+  "name": "nova-law-helper",
+  "productName": "Nova Law Helper",
+  "version": "1.0.0",
+  "description": "Оверлей-помощник по законам штата San Andreas (Nova RP) — мгновенный локальный поиск",
+  "main": "main.js",
+  "author": "Nova Law Helper",
+  "license": "UNLICENSED",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win portable"
+  },
+  "build": {
+    "appId": "com.novalaw.helper",
+    "productName": "Nova Law Helper",
+    "files": [
+      "main.js",
+      "preload.js",
+      "lib/**/*",
+      "renderer/**/*",
+      "data/**/*",
+      "assets/icon.png",
+      "assets/author.png",
+      "assets/fonts/**/*",
+      "README.md",
+      "package.json"
+    ],
+    "win": {
+      "icon": "assets/icon.png"
+    },
+    "portable": {
+      "artifactName": "NovaLawHelper-${version}.exe"
+    }
+  },
+  "devDependencies": {
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0"
+  },
+  "dependencies": {
+    "marked": "^18.4.1"
+  }
+}

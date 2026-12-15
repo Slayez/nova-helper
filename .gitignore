@@ -1,0 +1,5 @@
+node_modules/
+dist/
+*.log
+assets/shot-*.png
+assets/real.png
