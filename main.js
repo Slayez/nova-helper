@@ -10,7 +10,7 @@ const MIN_W = 900;
 const MIN_H = 520;
 const FALLBACK_HOTKEYS = ['Alt+Q', 'Ctrl+Shift+Space', 'Ctrl+Alt+H'];
 
-const DEFAULTS = { hotkey: 'Alt+Q', pinOnBlur: false, firstRun: true };
+const DEFAULTS = { hotkey: 'Alt+Q', pinOnBlur: false, firstRun: true, opacity: 0.96, theme: 'nova' };
 let settings = { ...DEFAULTS };
 let win = null;
 let tray = null;
@@ -84,6 +84,7 @@ function buildDoc(m) {
   return {
     id: m.id,
     title: m.title,
+    file: m.file,
     code: code.code,
     codeLabel: code.label,
     codeOrder: code.order,
@@ -648,7 +649,12 @@ function createTray() {
 /* -------------------------------- helpers -------------------------------- */
 
 function publicSettings() {
-  return { hotkey: settings.hotkey, pinOnBlur: settings.pinOnBlur };
+  return {
+    hotkey: settings.hotkey,
+    pinOnBlur: settings.pinOnBlur,
+    opacity: settings.opacity,
+    theme: settings.theme,
+  };
 }
 
 function docsInfo() {
@@ -665,7 +671,7 @@ function docsInfo() {
 
 function setupIpc() {
   ipcMain.handle('state:get', () => ({
-    docs: docs.map((d) => ({ id: d.id, title: d.title, code: d.code, url: d.url, author: d.author, date: d.date, forum: d.forum })),
+    docs: docs.map((d) => ({ id: d.id, title: d.title, file: d.file, code: d.code, url: d.url, author: d.author, date: d.date, forum: d.forum })),
     settings: publicSettings(),
     info: docsInfo(),
   }));
@@ -676,7 +682,22 @@ function setupIpc() {
     const d = docs.find((x) => x.id === String(id));
     if (!d) return null;
     const html = marked.parse(d.body, { gfm: true, breaks: false });
-    return { id: d.id, title: d.title, code: d.code, url: d.url, author: d.author, date: d.date, html };
+    const articles = d.articles.map((a) => ({
+      num: a.num,
+      title: a.title,
+      displayTitle: law.cleanText(a.lead || a.title || ''),
+      chapter: a.chapter,
+      tag: a.tag,
+      stars: a.stars,
+      banDays: a.banDays,
+      punishment: a.punishment,
+      fine: a.fine,
+      term: a.term,
+      starRule: a.starRule,
+      html: marked.parse(a.content || '', { gfm: true, breaks: false }),
+    }));
+    const introHtml = d.intro ? marked.parse(d.intro, { gfm: true, breaks: false }) : '';
+    return { id: d.id, title: d.title, code: d.code, url: d.url, author: d.author, date: d.date, html, introHtml, articles };
   });
 
   ipcMain.handle('article:get', (_e, id, num) => {
@@ -769,6 +790,12 @@ function setupIpc() {
       if (!res.ok) hotkeyError = res.error;
     }
     if (typeof patch.pinOnBlur === 'boolean') settings.pinOnBlur = patch.pinOnBlur;
+    if (typeof patch.opacity === 'number' && Number.isFinite(patch.opacity)) {
+      settings.opacity = Math.min(1, Math.max(0.55, patch.opacity));
+    }
+    if (typeof patch.theme === 'string' && ['nova', 'ocean', 'ember'].includes(patch.theme)) {
+      settings.theme = patch.theme;
+    }
     saveSettings();
     updateTray();
     return { settings: publicSettings(), hotkeyError };

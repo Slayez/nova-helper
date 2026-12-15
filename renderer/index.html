@@ -95,6 +95,7 @@
             <div class="doc-meta" id="docMeta"></div>
           </div>
           <div class="doc-actions">
+            <button id="inLawBtn" class="ghost" title="Открыть эту статью в полном тексте закона" hidden>В законе</button>
             <button id="copyDocBtn" class="ghost" title="Скопировать текст документа">Копировать</button>
             <button id="forumBtn" class="ghost" title="Открыть тему на форуме">Форум ↗</button>
             <button id="backBtn" class="ghost icon" title="Назад (Esc)">
@@ -147,6 +148,27 @@
       <input id="pinCheck" type="checkbox">
       <span>Не скрывать при потере фокуса</span>
     </label>
+    <div class="pop-section">
+      <div class="pop-label">Стиль интерфейса</div>
+      <div class="palette-row" id="paletteRow">
+        <button class="palette active" data-theme="nova" title="Nova — фиолетовый">
+          <span class="swatch sw-nova"></span><span>Nova</span>
+        </button>
+        <button class="palette" data-theme="ocean" title="Океан — голубой">
+          <span class="swatch sw-ocean"></span><span>Океан</span>
+        </button>
+        <button class="palette" data-theme="ember" title="Закат — янтарный">
+          <span class="swatch sw-ember"></span><span>Закат</span>
+        </button>
+      </div>
+    </div>
+    <div class="pop-section">
+      <div class="pop-label pop-label-row">
+        <span>Прозрачность фона</span>
+        <span id="opacityValue" class="opacity-value">96%</span>
+      </div>
+      <input id="opacityRange" class="opacity-range" type="range" min="55" max="100" step="1" value="96" title="Прозрачность фона оверлея">
+    </div>
     <button id="settingsUpdate" class="ghost update-wide" title="Скачать свежую базу законов с GitHub">
       <span class="update-ico">⟳</span> Обновить законку с GitHub
     </button>

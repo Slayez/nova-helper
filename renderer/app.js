@@ -23,13 +23,17 @@ const hotkeyInput = $('hotkeyInput');
 const hotkeyError = $('hotkeyError');
 const pinCheck = $('pinCheck');
 const pinBtn = $('pinBtn');
+const inLawBtn = $('inLawBtn');
+const opacityRange = $('opacityRange');
+const opacityValue = $('opacityValue');
+const paletteRow = $('paletteRow');
 const toastEl = $('toast');
 const AUTHOR_ID = '327456868844699649';
 const AUTHOR_FALLBACK = { name: 'Slayez', username: 'slayez_ru', avatar: 'assets/author.png' };
 
 let DOCS = [];
 let INFO = { count: 0, updated: '' };
-let SETTINGS = { hotkey: 'Alt+Q', pinOnBlur: false };
+let SETTINGS = { hotkey: 'Alt+Q', pinOnBlur: false, opacity: 0.96, theme: 'nova' };
 let results = [];
 let query = '';
 let active = 0;
@@ -180,6 +184,20 @@ function setHotkeyLabels() {
   hotkeyInput.value = SETTINGS.hotkey;
 }
 
+function applyAppearance() {
+  const theme = ['nova', 'ocean', 'ember'].includes(SETTINGS.theme) ? SETTINGS.theme : 'nova';
+  const opacity = Math.min(1, Math.max(0.55, Number(SETTINGS.opacity) || 0.96));
+  document.documentElement.dataset.theme = theme;
+  document.documentElement.style.setProperty('--shell-alpha', opacity.toFixed(2));
+  if (opacityRange) {
+    opacityRange.value = String(Math.round(opacity * 100));
+    opacityValue.textContent = `${Math.round(opacity * 100)}%`;
+  }
+  document.querySelectorAll('#paletteRow .palette').forEach((b) => {
+    b.classList.toggle('active', b.dataset.theme === theme);
+  });
+}
+
 /* --------------------------------- tabs ---------------------------------- */
 
 function welcomeSubText() {
@@ -255,6 +273,7 @@ function renderHistory() {
       const card = document.createElement('div');
       card.className = 'hist-card';
       card.dataset.i = String(i);
+      card.style.setProperty('--i', String(Math.min(i, 8)));
       card.innerHTML = `
         <div class="hist-top">
           <span class="hist-time">${escHtml(timeLabel(c.date))}</span>
@@ -302,8 +321,6 @@ function loadHistory(force) {
 
 /* ------------------------------- history view ---------------------------- */
 
-const STATUS_LABELS = { added: 'добавлен', modified: 'изменён', removed: 'удалён', renamed: 'переименован', copied: 'скопирован' };
-
 const LAW_KINDS = {
   added: { label: 'Новый закон', cls: 'added' },
   removed: { label: 'Удалён', cls: 'removed' },
@@ -346,9 +363,42 @@ function articleRow(a, type) {
   return type === 'changed' ? head : `${head}</div>`;
 }
 
+function replacedRow(a) {
+  const chapter = a.oldChapter || a.newChapter
+    ? `<div class="art-detail"><span class="ad-label">Глава</span><span class="ad-from">${escHtml(a.oldChapter || '—')}</span><span class="ad-arrow">→</span><span class="ad-to">${escHtml(a.newChapter || '—')}</span></div>`
+    : '';
+  return `<div class="art-change replaced">
+    <div class="art-change-head">
+      <span class="art-sign">↻</span>
+      <span class="art-change-num">ст. ${escHtml(String(a.num))}</span>
+      <span class="art-change-title">${escHtml(a.newTitle || '')}</span>
+    </div>
+    <div class="art-details">
+      <div class="art-detail old-only"><span class="ad-label">Было название</span><span class="ad-from">${escHtml(a.oldTitle || '—')}</span></div>
+      ${chapter}
+    </div>
+  </div>`;
+}
+
+function inlineWords(parts) {
+  return (parts || []).map((p) => {
+    if (p.type === 'del') return `<del>${escHtml(p.text)}</del>`;
+    if (p.type === 'ins') return `<ins>${escHtml(p.text)}</ins>`;
+    return escHtml(p.text);
+  }).join('');
+}
+
 function detailHtml(d) {
   if (d.textChanged) {
     const lines = [];
+    (d.pairs || []).forEach((p) => {
+      if (p.words && p.words.length) {
+        lines.push(`<div class="td-line pair"><span class="td-sign">~</span><span class="td-inline">${inlineWords(p.words)}</span></div>`);
+      } else {
+        if (p.from) lines.push(`<div class="td-line del"><span class="td-sign">−</span><span>${escHtml(p.from)}</span></div>`);
+        if (p.to) lines.push(`<div class="td-line add"><span class="td-sign">+</span><span>${escHtml(p.to)}</span></div>`);
+      }
+    });
     (d.removed || []).forEach((s) => lines.push(`<div class="td-line del"><span class="td-sign">−</span><span>${escHtml(s)}</span></div>`));
     (d.added || []).forEach((s) => lines.push(`<div class="td-line add"><span class="td-sign">+</span><span>${escHtml(s)}</span></div>`));
     if (!lines.length) lines.push('<div class="td-line muted">Изменена формулировка или оформление.</div>');
@@ -378,15 +428,25 @@ function artGroup(title, rows, count, collapsed) {
   </details>`;
 }
 
+function docForChange(x) {
+  if (!x) return null;
+  const file = x.file || '';
+  return DOCS.find((d) => d.file && d.file === file)
+    || DOCS.find((d) => normalizeText(d.title) === normalizeText(x.title || ''))
+    || null;
+}
+
 function lawChangeHtml(x) {
   const kind = LAW_KINDS[x.kind] ? x.kind : 'modified';
   const label = LAW_KINDS[kind].label;
-  const ac = x.articleChanges || { added: [], removed: [], changed: [] };
+  const ac = x.articleChanges || { added: [], removed: [], changed: [], replaced: [] };
   const added = ac.added || [];
   const removed = ac.removed || [];
   const changed = ac.changed || [];
-  const totalChanges = added.length + removed.length + changed.length;
+  const replaced = ac.replaced || [];
+  const totalChanges = added.length + removed.length + changed.length + replaced.length;
   const collapseGroups = totalChanges > 20;
+  const targetDoc = docForChange(x);
 
   let body = '';
   if (kind === 'added') {
@@ -400,13 +460,13 @@ function lawChangeHtml(x) {
     if (!hasArticles) {
       body = '<div class="law-note">Изменены общие положения или оформление закона.</div>';
       const tc = x.textChanges || {};
-      if ((tc.removed || []).length || (tc.added || []).length) {
+      if ((tc.removed || []).length || (tc.added || []).length || (tc.pairs || []).length) {
         body += `<div class="art-group open text-group">
-          ${detailHtml({ label: 'Что изменилось в тексте', textChanged: true, removed: tc.removed, added: tc.added })}
+          ${detailHtml({ label: 'Что изменилось в тексте', textChanged: true, pairs: tc.pairs, removed: tc.removed, added: tc.added })}
         </div>`;
       }
     } else if (totalChanges > 20) {
-      body = '<div class="law-note">Закон сильно переработан: часть статей могла быть перенумерована.</div>';
+      body = '<div class="law-note">Закон сильно переработан: часть статей заменена или перенумерована.</div>';
     }
     if (added.length) {
       body += artGroup('Новые статьи', added.map((a) => articleRow(a, 'added')).join(''), added.length, collapseGroups);
@@ -420,6 +480,9 @@ function lawChangeHtml(x) {
       </div>`).join('');
       body += artGroup('Изменённые статьи', rows, changed.length, collapseGroups);
     }
+    if (replaced.length) {
+      body += artGroup('Заменённые статьи', replaced.map(replacedRow).join(''), replaced.length, collapseGroups);
+    }
   }
 
   const raw = x.patch
@@ -430,39 +493,11 @@ function lawChangeHtml(x) {
     <div class="law-head">
       <span class="law-badge ${kind}">${label}</span>
       <span class="law-title">${escHtml(x.title || commitFileTitle(x.file))}</span>
+      ${targetDoc ? `<button class="law-open" data-file="${escHtml(x.file || '')}" title="Открыть закон">Открыть</button>` : ''}
     </div>
     ${body}
     ${raw}
   </section>`;
-}
-
-function fallbackFilesHtml(files) {
-  return (files || []).map((f) => {
-    const patch = f.patch
-      ? `<details class="raw-diff"><summary>Построчный diff</summary><pre class="diff">${diffHtml(f.patch)}</pre></details>`
-      : '<div class="diff-empty">GitHub не отдал построчный diff для этого файла — файл слишком большой или бинарный.</div>';
-    return `<div class="commit-file">
-      <div class="commit-file-head">
-        <span class="file-status st-${escHtml(f.status)}">${escHtml(STATUS_LABELS[f.status] || f.status)}</span>
-        <span class="file-name">${escHtml(commitFileTitle(f.filename))}</span>
-        <span class="file-stat"><b class="plus">+${f.additions}</b> <b class="minus">−${f.deletions}</b></span>
-      </div>
-      ${patch}
-    </div>`;
-  }).join('');
-}
-
-function serviceFilesHtml(files) {
-  if (!files.length) return '';
-  const rows = files.map((f) => `<div class="service-file">
-    <span class="file-status st-${escHtml(f.status)}">${escHtml(STATUS_LABELS[f.status] || f.status)}</span>
-    <span class="file-name">${escHtml(f.filename)}</span>
-    <span class="file-stat"><b class="plus">+${f.additions}</b> <b class="minus">−${f.deletions}</b></span>
-  </div>`).join('');
-  return `<details class="service-files">
-    <summary>Служебные файлы · ${files.length}</summary>
-    ${rows}
-  </details>`;
 }
 
 function renderCommit(c) {
@@ -478,14 +513,6 @@ function renderCommit(c) {
     .map((x, i) => ({ x, i }))
     .sort((a, b) => (kindRank[a.x.kind] ?? 1) - (kindRank[b.x.kind] ?? 1) || a.i - b.i)
     .map((v) => v.x);
-  const lawFiles = new Set();
-  changes.forEach((x) => {
-    if (x.file) lawFiles.add(x.file);
-    if (x.previousFile) lawFiles.add(x.previousFile);
-  });
-  const otherFiles = (c.files || []).filter((f) => {
-    return !lawFiles.has(f.filename) && !(f.previous_filename && lawFiles.has(f.previous_filename));
-  });
 
   const newLaws = changes.filter((x) => x.kind === 'added').length;
   const modifiedLaws = changes.filter((x) => x.kind !== 'added' && x.kind !== 'removed').length;
@@ -493,11 +520,13 @@ function renderCommit(c) {
   let addedArticles = 0;
   let removedArticles = 0;
   let changedArticles = 0;
+  let replacedArticles = 0;
   changes.forEach((x) => {
     const s = x.summary || {};
     addedArticles += s.added || 0;
     removedArticles += s.removed || 0;
     changedArticles += s.changed || 0;
+    replacedArticles += s.replaced || 0;
   });
 
   const chips = [];
@@ -507,20 +536,18 @@ function renderCommit(c) {
   if (addedArticles) chips.push(`+${addedArticles} ${plural(addedArticles, 'статья', 'статьи', 'статей')}`);
   if (removedArticles) chips.push(`−${removedArticles} ${plural(removedArticles, 'статья', 'статьи', 'статей')}`);
   if (changedArticles) chips.push(`~${changedArticles} ${plural(changedArticles, 'статья', 'статьи', 'статей')}`);
+  if (replacedArticles) chips.push(`↻${replacedArticles} ${plural(replacedArticles, 'замена', 'замены', 'замен')}`);
 
   const summary = `<div class="change-summary">
     <div class="change-summary-title">Что изменилось</div>
-    <div class="change-chips">${chips.length ? chips.map((t) => `<span class="change-chip">${t}</span>`).join('') : '<span class="change-chip muted">Только служебные файлы</span>'}</div>
+    <div class="change-chips">${chips.length ? chips.map((t) => `<span class="change-chip">${t}</span>`).join('') : '<span class="change-chip muted">Нет изменений законов</span>'}</div>
   </div>`;
 
   const lawCards = orderedChanges.map(lawChangeHtml).join('');
-  const fallback = changes.length ? '' : fallbackFilesHtml(c.files);
-  const service = serviceFilesHtml(otherFiles);
 
   histBody.innerHTML = `${summary}
     ${c.changesError ? `<div class="law-note warn">Не удалось полностью разобрать изменения: ${escHtml(c.changesError)}</div>` : ''}
-    ${lawCards || fallback || '<div class="empty">В этом обновлении нет изменённых законов.</div>'}
-    ${service}`;
+    ${lawCards || '<div class="empty">В этом обновлении нет изменений законов.</div>'}`;
   histScroll.scrollTop = 0;
 }
 
@@ -693,6 +720,36 @@ function penChips(r) {
   return chips.length ? `<div class="res-pen">${chips.join('')}</div>` : '';
 }
 
+function lawArticleCard(doc, a) {
+  const num = String(a.num || '');
+  const title = a.displayTitle || a.title || `Статья ${num}`;
+  const code = String(doc.code || 'Закон');
+  return `<section class="law-article" data-num="${escHtml(num)}">
+    <div class="law-art-top">
+      <span class="code-badge code-${escHtml(code.toLowerCase())}">${escHtml(code)}</span>
+      <span class="art-num">ст. ${escHtml(num)}</span>
+      ${a.stars ? `<span class="res-stars">${escHtml(starsText(a.stars))}</span>` : ''}
+    </div>
+    <h3 class="law-art-title">${escHtml(title)}</h3>
+    ${penChips(a)}
+    ${a.html ? `<div class="markdown law-art-text">${a.html}</div>` : ''}
+  </section>`;
+}
+
+function lawDocHtml(doc) {
+  const parts = [];
+  if (doc.introHtml) parts.push(`<div class="markdown law-intro">${doc.introHtml}</div>`);
+  let chapter = '';
+  for (const a of doc.articles) {
+    if (a.chapter && a.chapter !== chapter) {
+      chapter = a.chapter;
+      parts.push(`<div class="law-chapter"><span>${escHtml(chapter)}</span></div>`);
+    }
+    parts.push(lawArticleCard(doc, a));
+  }
+  return `<div class="law-doc">${parts.join('')}</div>`;
+}
+
 function renderResults(res) {
   listTitle.textContent = 'Результаты поиска';
   listCount.textContent = res.total ? res.total + ' найдено' : 'ничего';
@@ -708,6 +765,7 @@ function renderResults(res) {
     const card = document.createElement('div');
     card.className = 'card';
     card.dataset.i = String(i);
+    card.style.setProperty('--i', String(Math.min(i, 8)));
     const artBit = r.num ? `<span class="res-num">ст. ${escHtml(r.num)}</span>` : '';
     const starBit = r.stars ? `<span class="res-stars" title="${r.stars} звёзд · запрет на госслужбу ${BAN_YEARS[r.stars] || '—'} лет (${r.banDays || 0} дн.)">${escHtml(starsText(r.stars))}</span>` : '';
     const snipKey = normalizeText(r.snippet || '').replace(/[^a-zа-я0-9]/g, '').slice(0, 34);
@@ -809,14 +867,28 @@ function showWelcome() {
   welcome.hidden = false;
   docView.hidden = true;
   historyView.hidden = true;
+  inLawBtn.hidden = true;
   currentDoc = null;
+}
+
+function decorateNotes(root) {
+  root.querySelectorAll('p').forEach((p) => {
+    const text = (p.textContent || '').trim();
+    if (!/^(Примечание|Примечания|Комментарий|Комментарии|Пояснение)(?=\s|:|—|–|-|$)/i.test(text)) return;
+    if (p.closest('.art-note')) return;
+    const wrap = document.createElement('div');
+    wrap.className = 'art-note';
+    p.parentNode.insertBefore(wrap, p);
+    wrap.appendChild(p);
+  });
 }
 
 async function openArticle(id, num) {
   const data = await api.getArticle(id, num);
   if (!data) return;
   const { doc, article, html } = data;
-  currentDoc = { title: `${doc.title} — Статья ${article.num}`, url: doc.url, article };
+  currentDoc = { id: doc.id, docTitle: doc.title, title: `${doc.title} — Статья ${article.num}`, url: doc.url, article };
+  inLawBtn.hidden = false;
   docTitle.textContent = article.title || `Статья ${article.num}`;
   docMeta.innerHTML = [
     `<span class="meta-code">${escHtml(doc.code)}</span>`,
@@ -863,6 +935,7 @@ async function openArticle(id, num) {
   </div>`;
 
   docBody.innerHTML = head + (html ? `<div class="art-text markdown">${html}</div>` : '');
+  decorateNotes(docBody);
   docScroll.scrollTop = 0;
   welcome.hidden = true;
   historyView.hidden = true;
@@ -878,6 +951,7 @@ async function openDoc(id, article) {
   const doc = await api.getDoc(id);
   if (!doc) return;
   currentDoc = { ...doc, article: article || null };
+  inLawBtn.hidden = true;
   docTitle.textContent = doc.title;
   docMeta.innerHTML = [
     doc.author ? escHtml(doc.author) : '',
@@ -891,6 +965,7 @@ async function openDoc(id, article) {
     api.openUrl(doc.url);
   });
   docBody.innerHTML = doc.html;
+  decorateNotes(docBody);
   docScroll.scrollTop = 0;
   welcome.hidden = true;
   historyView.hidden = true;
@@ -1008,6 +1083,7 @@ function openSettings() {
   hotkeyInput.value = SETTINGS.hotkey;
   hotkeyError.hidden = true;
   pinCheck.checked = SETTINGS.pinOnBlur;
+  applyAppearance();
 }
 
 function closeSettings() {
@@ -1146,6 +1222,37 @@ $('histBack').addEventListener('click', backFromHistory);
 $('histGithub').addEventListener('click', () => {
   if (histSelected) api.openUrl(histSelected.url);
 });
+histBody.addEventListener('click', (e) => {
+  const b = e.target.closest('.law-open');
+  if (!b) return;
+  const doc = DOCS.find((d) => d.file && d.file === b.dataset.file);
+  if (doc) openDoc(doc.id, null);
+});
+$('inLawBtn').addEventListener('click', () => {
+  if (currentDoc && currentDoc.id && currentDoc.article) {
+    openDoc(currentDoc.id, currentDoc.article.num);
+  }
+});
+paletteRow.addEventListener('click', (e) => {
+  const b = e.target.closest('.palette');
+  if (!b) return;
+  SETTINGS.theme = b.dataset.theme;
+  applyAppearance();
+  api.setSettings({ theme: SETTINGS.theme }).then((res) => {
+    SETTINGS = res.settings;
+    applyAppearance();
+  });
+});
+opacityRange.addEventListener('input', () => {
+  SETTINGS.opacity = Number(opacityRange.value) / 100;
+  applyAppearance();
+});
+opacityRange.addEventListener('change', () => {
+  api.setSettings({ opacity: Number(opacityRange.value) / 100 }).then((res) => {
+    SETTINGS = res.settings;
+    applyAppearance();
+  });
+});
 document.querySelectorAll('#tabs .tab').forEach((b) => {
   b.addEventListener('click', () => setTab(b.dataset.tab));
 });
@@ -1217,6 +1324,7 @@ api.onShown(() => {
 api.onSettings((s) => {
   SETTINGS = s;
   setHotkeyLabels();
+  applyAppearance();
   pinBtn.classList.toggle('active', s.pinOnBlur);
   pinCheck.checked = s.pinOnBlur;
 });
@@ -1229,6 +1337,7 @@ async function init() {
   INFO = state.info || { count: DOCS.length, updated: '' };
   SETTINGS = state.settings || SETTINGS;
   setHotkeyLabels();
+  applyAppearance();
   pinBtn.classList.toggle('active', SETTINGS.pinOnBlur);
   pinCheck.checked = SETTINGS.pinOnBlur;
   setStatus();
