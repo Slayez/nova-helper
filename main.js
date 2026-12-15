@@ -83,7 +83,7 @@ function buildDoc(m) {
     : law.codeFor(m.title);
   const articles = parsed.articles.map((a) => ({
     ...a,
-    normText: law.normalize(`${a.title} ${a.chapter} ${a.text}`),
+    normText: law.normalize(`${code.code} ${a.title} ${a.chapter} ${a.text}`),
     normTitle: law.normalize(a.title),
   }));
   const byStart = [...articles].sort((a, b) => a.start - b.start);
@@ -384,14 +384,24 @@ function search(query, limit = 40, kindFilter) {
         ? docs.filter((d) => d.kind !== 'rules')
         : docs;
 
-  const artQ = law.parseArticleQuery(raw);
+  let artQ = law.parseArticleQuery(raw);
+  if (artQ && artQ.code) {
+    let codeNorm = normalize(artQ.code);
+    if (codeNorm === 'коап') codeNorm = 'ак';
+    if (codeNorm === 'пдд') codeNorm = 'дк';
+    artQ.codeNorm = codeNorm;
+    /* Код, которого нет ни в одном документе пула, — не код («глава 2» и т.п.): обычный поиск. */
+    if (!pool.some((d) => normalize(d.code) === codeNorm)) artQ = null;
+  }
   if (artQ) {
     const found = [];
     for (const doc of pool) {
+      const codeBonus = artQ.codeNorm && normalize(doc.code) === artQ.codeNorm ? 500000 : 0;
       for (const art of doc.articles) {
         let score = 0;
         if (art.num === artQ.num) score = 100000;
         else if (artQ.prefix && art.num.startsWith(artQ.num + '.')) score = 90000;
+        if (score && codeBonus) score += codeBonus;
         if (!score) continue;
         found.push(articleResult(doc, art, score, q, artQ));
       }

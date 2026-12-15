@@ -940,14 +940,14 @@ function showWelcome() {
 function decorateNotes(root) {
   root.querySelectorAll('p').forEach((p) => {
     const text = (p.textContent || '').trim();
-    if (!/^(Примечание|Примечания|Комментарий|Комментарии|Пояснение)(?=\s|:|—|–|-|$)/i.test(text)) return;
+    if (!/^(Примечание|Примечания|Комментарий|Комментарии|Пояснение|Уточнение|Уточнения)(?=\s|:|—|–|-|$)/i.test(text)) return;
     if (p.closest('.art-note')) return;
     const wrap = document.createElement('div');
     wrap.className = 'art-note';
     p.parentNode.insertBefore(wrap, p);
     wrap.appendChild(p);
     /* «Пояснение:» без текста + следующий абзац/список — это один блок примечания. */
-    const labelOnly = text.replace(/^(Примечание|Примечания|Комментарий|Комментарии|Пояснение)\s*[:—–-]?\s*$/i, '') === '';
+    const labelOnly = text.replace(/^(Примечание|Примечания|Комментарий|Комментарии|Пояснение|Уточнение|Уточнения)\s*[:—–-]?\s*$/i, '') === '';
     if (labelOnly) {
       const next = wrap.nextElementSibling;
       if (next && ['P', 'UL', 'OL', 'BLOCKQUOTE'].includes(next.tagName)) wrap.appendChild(next);
