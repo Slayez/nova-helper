@@ -869,9 +869,6 @@ mark.flash { animation: flash 1.4s ease-out; }
   line-height: 1.35;
   color: #fff;
 }
-.law-stat { flex: none; font-family: Consolas, monospace; font-size: 10px; }
-.law-stat .plus { color: #70e0a4; font-weight: 700; }
-.law-stat .minus { color: #ff8494; font-weight: 700; }
 .law-note {
   padding: 8px 11px;
   font-size: 11px;

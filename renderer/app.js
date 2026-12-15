@@ -335,15 +335,6 @@ function articlesCount(n) {
   return `${n} ${plural(n, 'статья', 'статьи', 'статей')}`;
 }
 
-function changeCountText(summary) {
-  const s = summary || {};
-  const parts = [];
-  if (s.added) parts.push(`+${s.added} ${plural(s.added, 'статья', 'статьи', 'статей')}`);
-  if (s.removed) parts.push(`−${s.removed} ${plural(s.removed, 'статья', 'статьи', 'статей')}`);
-  if (s.changed) parts.push(`~${s.changed} ${plural(s.changed, 'статья', 'статьи', 'статей')}`);
-  return parts.join(' · ') || 'Без изменений по статьям';
-}
-
 function articleRow(a, type) {
   const sign = type === 'added' ? '+' : type === 'removed' ? '−' : '~';
   const head = `<div class="art-change ${type}">
@@ -364,6 +355,12 @@ function detailHtml(d) {
     return `<div class="art-detail text">
       <span class="ad-label">${escHtml(d.label || 'Текст статьи')}</span>
       <div class="td-lines">${lines.join('')}</div>
+    </div>`;
+  }
+  if (d.oldOnly) {
+    return `<div class="art-detail old-only">
+      <span class="ad-label">${escHtml(d.label || 'Было')}</span>
+      <span class="ad-from">${escHtml(d.from || '—')}</span>
     </div>`;
   }
   return `<div class="art-detail">
@@ -400,14 +397,16 @@ function lawChangeHtml(x) {
     body = '<div class="law-note warn">Не удалось сравнить версии по статьям.</div>';
   } else {
     const hasArticles = totalChanges > 0;
-    body = `<div class="law-note">${hasArticles ? changeCountText(x.summary) : 'Изменены общие положения или оформление закона.'}</div>`;
     if (!hasArticles) {
+      body = '<div class="law-note">Изменены общие положения или оформление закона.</div>';
       const tc = x.textChanges || {};
       if ((tc.removed || []).length || (tc.added || []).length) {
         body += `<div class="art-group open text-group">
           ${detailHtml({ label: 'Что изменилось в тексте', textChanged: true, removed: tc.removed, added: tc.added })}
         </div>`;
       }
+    } else if (totalChanges > 20) {
+      body = '<div class="law-note">Закон сильно переработан: часть статей могла быть перенумерована.</div>';
     }
     if (added.length) {
       body += artGroup('Новые статьи', added.map((a) => articleRow(a, 'added')).join(''), added.length, collapseGroups);
@@ -431,7 +430,6 @@ function lawChangeHtml(x) {
     <div class="law-head">
       <span class="law-badge ${kind}">${label}</span>
       <span class="law-title">${escHtml(x.title || commitFileTitle(x.file))}</span>
-      <span class="law-stat"><b class="plus">+${x.additions || 0}</b> <b class="minus">−${x.deletions || 0}</b></span>
     </div>
     ${body}
     ${raw}
@@ -472,8 +470,6 @@ function renderCommit(c) {
   histMeta.innerHTML = [
     c.date ? `${escHtml(dayLabel(c.date))}, ${escHtml(timeLabel(c.date))}` : '',
     c.author ? escHtml(c.author) : '',
-    `${c.files.length} ${plural(c.files.length, 'файл', 'файла', 'файлов')}`,
-    `<span class="meta-code" title="Версия на GitHub">${escHtml(c.short)}</span>`,
   ].filter(Boolean).join(' · ');
 
   const changes = Array.isArray(c.lawChanges) ? c.lawChanges : [];

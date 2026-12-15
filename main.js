@@ -488,7 +488,7 @@ function createWindow() {
           await win.webContents.executeJavaScript(
             `(() => { const el = document.querySelector(${JSON.stringify(clickArg.slice(8))}); if (el) el.click(); })()`
           );
-          await new Promise((r) => setTimeout(r, 900));
+          await new Promise((r) => setTimeout(r, 1400));
         }
         if (click2Arg && win && !win.isDestroyed()) {
           await win.webContents.executeJavaScript(
