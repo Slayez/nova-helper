@@ -2,6 +2,7 @@ const { app, BrowserWindow, globalShortcut, ipcMain, screen, shell, Tray, Menu, 
 const path = require('path');
 const fs = require('fs');
 const law = require('./lib/law-parser');
+const lawsUpdate = require('./lib/laws-update');
 
 const WIN_W = 1180;
 const WIN_H = 760;
@@ -42,10 +43,89 @@ function saveSettings() {
 /* --------------------------------- data --------------------------------- */
 
 const DATA_DIR = path.join(__dirname, 'data');
+let dataVersion = '';
+let dataSource = 'bundled';
+
+function cacheBundlePath() {
+  return path.join(app.getPath('userData'), 'laws', 'bundle.json');
+}
+
+function readJson(file) {
+  return JSON.parse(fs.readFileSync(file, 'utf8'));
+}
 
 function normalize(s) {
   return s.toLowerCase().replace(/ё/g, 'е').replace(/\u00a0/g, ' ').replace(/\u200b/g, '');
 }
+
+function loadBundleFromDisk() {
+  let bundled = null;
+  let cached = null;
+  try { bundled = readJson(path.join(DATA_DIR, 'bundle.json')); } catch {}
+  try { cached = readJson(cacheBundlePath()); } catch {}
+  const bt = bundled ? Date.parse(bundled.generatedAt) : 0;
+  const ct = cached ? Date.parse(cached.generatedAt) : 0;
+  if (cached && ct >= bt) return { bundle: cached, source: 'github' };
+  if (bundled) return { bundle: bundled, source: 'bundled' };
+  if (cached) return { bundle: cached, source: 'github' };
+  throw new Error('Не найдена база законов (bundle.json)');
+}
+
+function buildDoc(m) {
+  const body = stripHeader(m.markdown || '', m.posts);
+  const parsed = law.parseDocument(body, m);
+  const code = law.codeFor(m.title);
+  const articles = parsed.articles.map((a) => ({
+    ...a,
+    normText: law.normalize(`${a.title} ${a.chapter} ${a.text}`),
+    normTitle: law.normalize(a.title),
+  }));
+  const byStart = [...articles].sort((a, b) => a.start - b.start);
+  return {
+    id: m.id,
+    title: m.title,
+    code: code.code,
+    codeLabel: code.label,
+    codeOrder: code.order,
+    url: m.url,
+    author: m.author,
+    date: m.date,
+    forum: m.forum,
+    chars: m.chars,
+    body,
+    intro: parsed.intro,
+    normTitle: normalize(m.title),
+    normBody: normalize(body),
+    articles,
+    articlesByStart: byStart,
+  };
+}
+
+function applyBundle(bundle, source) {
+  lawsUpdate.validateBundle(bundle);
+  docs = bundle.docs.map(buildDoc);
+  dataVersion = bundle.generatedAt;
+  dataSource = source;
+}
+
+function loadDocs() {
+  const { bundle, source } = loadBundleFromDisk();
+  applyBundle(bundle, source);
+}
+
+function saveCachedBundle(bundle) {
+  const file = cacheBundlePath();
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = file + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(bundle), 'utf8');
+  try {
+    fs.renameSync(tmp, file);
+  } catch {
+    fs.copyFileSync(tmp, file);
+    try { fs.unlinkSync(tmp); } catch {}
+  }
+}
+
 
 function stripHeader(md, posts) {
   let body = md
@@ -65,40 +145,6 @@ function findArticles(normBody) {
   let m;
   while ((m = re.exec(normBody))) out.push({ num: m[1] || m[2], start: m.index });
   return out;
-}
-
-function loadDocs() {
-  const meta = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'meta.json'), 'utf8'));
-  docs = meta.map((m) => {
-    const raw = fs.readFileSync(path.join(DATA_DIR, m.file), 'utf8');
-    const body = stripHeader(raw, m.posts);
-    const parsed = law.parseDocument(body, m);
-    const code = law.codeFor(m.title);
-    const articles = parsed.articles.map((a) => ({
-      ...a,
-      normText: law.normalize(`${a.title} ${a.chapter} ${a.text}`),
-      normTitle: law.normalize(a.title),
-    }));
-    const byStart = [...articles].sort((a, b) => a.start - b.start);
-    return {
-      id: m.id,
-      title: m.title,
-      code: code.code,
-      codeLabel: code.label,
-      codeOrder: code.order,
-      url: m.url,
-      author: m.author,
-      date: m.date,
-      forum: m.forum,
-      chars: m.chars,
-      body,
-      intro: parsed.intro,
-      normTitle: normalize(m.title),
-      normBody: normalize(body),
-      articles,
-      articlesByStart: byStart,
-    };
-  });
 }
 
 function articleAt(doc, offset) {
@@ -428,6 +474,7 @@ function createWindow() {
       const out = shotArg.slice(7);
       const qArg = process.argv.find((a) => a.startsWith('--query='));
       const clickArg = process.argv.find((a) => a.startsWith('--click='));
+      const click2Arg = process.argv.find((a) => a.startsWith('--click2='));
       setTimeout(showWindow, 300);
       setTimeout(async () => {
         if (qArg && win && !win.isDestroyed()) {
@@ -443,6 +490,12 @@ function createWindow() {
           );
           await new Promise((r) => setTimeout(r, 900));
         }
+        if (click2Arg && win && !win.isDestroyed()) {
+          await win.webContents.executeJavaScript(
+            `(() => { const el = document.querySelector(${JSON.stringify(click2Arg.slice(9))}); if (el) el.click(); })()`
+          );
+          await new Promise((r) => setTimeout(r, 1600));
+        }
       }, 1500);
       setTimeout(async () => {
         try {
@@ -454,7 +507,7 @@ function createWindow() {
         }
         quitting = true;
         app.quit();
-      }, qArg || clickArg ? 4200 : 1200);
+      }, click2Arg ? 6500 : qArg || clickArg ? 4200 : 1200);
     }
   });
   win.on('blur', () => {
@@ -600,7 +653,12 @@ function publicSettings() {
 
 function docsInfo() {
   const dates = docs.map((d) => d.date).filter(Boolean).sort();
-  return { count: docs.length, updated: dates.length ? dates[dates.length - 1].slice(0, 10) : '' };
+  return {
+    count: docs.length,
+    updated: dates.length ? dates[dates.length - 1].slice(0, 10) : '',
+    version: dataVersion,
+    source: dataSource,
+  };
 }
 
 /* --------------------------------- ipc ----------------------------------- */
@@ -643,6 +701,44 @@ function setupIpc() {
       },
       html,
     };
+  });
+
+  ipcMain.handle('laws:update', async () => {
+    try {
+      const remote = await lawsUpdate.fetchRemoteBundle();
+      const remoteTime = Date.parse(remote.generatedAt);
+      const localTime = Date.parse(dataVersion || 0);
+      if (remoteTime <= localTime) {
+        return { ok: true, upToDate: true, info: docsInfo() };
+      }
+      saveCachedBundle(remote);
+      applyBundle(remote, 'github');
+      return { ok: true, updated: true, info: docsInfo() };
+    } catch (e) {
+      return { ok: false, error: String((e && e.message) || e), info: docsInfo() };
+    }
+  });
+
+  ipcMain.handle('laws:history', async (_e, limit) => {
+    try {
+      const commits = await lawsUpdate.fetchHistory(limit);
+      return { ok: true, commits };
+    } catch (e) {
+      const status = e && e.status;
+      const msg = status === 403
+        ? 'GitHub временно ограничил запросы. Попробуйте позже.'
+        : String((e && e.message) || e);
+      return { ok: false, error: msg };
+    }
+  });
+
+  ipcMain.handle('laws:commit', async (_e, sha) => {
+    try {
+      const commit = await lawsUpdate.fetchCommit(sha);
+      return { ok: true, commit };
+    } catch (e) {
+      return { ok: false, error: String((e && e.message) || e) };
+    }
   });
 
   ipcMain.handle('clipboard:write', (_e, text) => {

@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self'; connect-src https://japi.rest">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self'; connect-src https://japi.rest https://api.github.com https://raw.githubusercontent.com https://github.com">
 <title>Nova Law Helper</title>
 <link rel="stylesheet" href="style.css">
 </head>
@@ -33,6 +33,9 @@
     </div>
 
     <div class="tools">
+      <button id="updateBtn" class="tool" title="Обновить законку с GitHub">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/></svg>
+      </button>
       <button id="pinBtn" class="tool" title="Не скрывать при потере фокуса">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5M9 3h6l-1 7 4 3v2H6v-2l4-3-1-7z"/></svg>
       </button>
@@ -51,6 +54,10 @@
         <span id="listTitle">Законодательная база</span>
         <span id="listCount" class="muted"></span>
       </div>
+      <div class="tabs" id="tabs">
+        <button class="tab active" data-tab="laws">Законы</button>
+        <button class="tab" data-tab="history">История</button>
+      </div>
       <div id="list" class="list-scroll" tabindex="0"></div>
     </aside>
 
@@ -63,7 +70,7 @@
             <path d="M12 3v18M4 21h16M6 7h12M6 7l-3 6a3 3 0 0 0 6 0L6 7zm12 0-3 6a3 3 0 0 0 6 0l-3-6z"/>
           </svg>
         </div>
-        <h2>Поиск по законам San Andreas</h2>
+        <h2 id="welcomeTitle">Поиск по законам San Andreas</h2>
         <p id="welcomeSub">Введите запрос — или начните с одного из примеров.</p>
         <div class="chips" id="exampleChips">
           <button data-q="обыск">обыск</button>
@@ -75,7 +82,7 @@
         </div>
         <div class="welcome-hints">
           <div><kbd>↑</kbd><kbd>↓</kbd> — выбор</div>
-          <div><kbd>Enter</kbd> — открыть документ</div>
+          <div><kbd>Enter</kbd> — <span id="enterHint">открыть документ</span></div>
           <div><kbd>Esc</kbd> — скрыть оверлей</div>
           <div><kbd id="welcomeHotkey">Alt+Q</kbd> — показать снова</div>
         </div>
@@ -97,6 +104,24 @@
         </div>
         <div class="doc-scroll" id="docScroll">
           <article id="docBody" class="markdown"></article>
+        </div>
+      </div>
+
+      <div id="historyView" class="doc-view" hidden>
+        <div class="doc-head">
+          <div class="doc-head-text">
+            <h1 id="histTitle"></h1>
+            <div class="doc-meta" id="histMeta"></div>
+          </div>
+          <div class="doc-actions">
+            <button id="histGithub" class="ghost" title="Открыть коммит на GitHub">GitHub ↗</button>
+            <button id="histBack" class="ghost icon" title="Назад к истории">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="doc-scroll" id="histScroll">
+          <article id="histBody" class="markdown history-body"></article>
         </div>
       </div>
     </section>
@@ -122,6 +147,10 @@
       <input id="pinCheck" type="checkbox">
       <span>Не скрывать при потере фокуса</span>
     </label>
+    <button id="settingsUpdate" class="ghost update-wide" title="Скачать свежую базу законов с GitHub">
+      <span class="update-ico">⟳</span> Обновить законку с GitHub
+    </button>
+    <div class="version-line" id="versionLine"></div>
     <div class="pop-note">Оверлей работает поверх игры в режиме «оконный без рамки».</div>
     <div class="author-card">
       <img id="authorAvatar" class="author-avatar" src="assets/author.png" alt="Автор">
