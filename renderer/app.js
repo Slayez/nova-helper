@@ -31,6 +31,7 @@ const opacityValue = $('opacityValue');
 const paletteRow = $('paletteRow');
 const toastEl = $('toast');
 const AUTHOR_ID = '327456868844699649';
+const DONATE_URL = 'https://boosty.to/slayez/donate';
 const AUTHOR_FALLBACK = { name: 'Slayez', username: 'slayez_ru', avatar: 'assets/author.png' };
 
 let DOCS = [];
@@ -1374,6 +1375,7 @@ $('settingsBtn').addEventListener('click', () => {
 $('closeSettings').addEventListener('click', closeSettings);
 $('quitBtn').addEventListener('click', () => api.quit());
 $('authorDm').addEventListener('click', () => api.openUrl(`https://discord.com/users/${AUTHOR_ID}`));
+document.querySelectorAll('.donate-btn').forEach((b) => b.addEventListener('click', () => api.openUrl(DONATE_URL)));
 $('updateBtn').addEventListener('click', updateLaws);
 $('settingsUpdate').addEventListener('click', updateLaws);
 $('appCheckBtn').addEventListener('click', () => checkAppUpdate(true));
