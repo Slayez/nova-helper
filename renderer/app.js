@@ -3,11 +3,13 @@ const api = window.law;
 const $ = (id) => document.getElementById(id);
 const qInput = $('q');
 const listEl = $('list');
-const listTitle = $('listTitle');
 const listCount = $('listCount');
 const welcome = $('welcome');
 const docView = $('docView');
 const historyView = $('historyView');
+const wikiView = $('wikiView');
+const wikiFrame = $('wikiFrame');
+const WIKI_URL = 'https://wiki.nova-rp.com';
 const histBody = $('histBody');
 const histTitle = $('histTitle');
 const histMeta = $('histMeta');
@@ -130,11 +132,21 @@ function infoCounts() {
   return { laws, rules };
 }
 
+function fmtShortDate(v) {
+  if (!v) return '';
+  const m = String(v).match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (m) return `${m[3]}.${m[2]}.${m[1]}`;
+  const d = new Date(v);
+  if (Number.isNaN(d.getTime())) return String(v);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${p(d.getDate())}.${p(d.getMonth() + 1)}.${d.getFullYear()}`;
+}
+
 function setStatus() {
   const parts = [];
   const c = infoCounts();
   parts.push(c.rules ? `${c.laws} законов · ${c.rules} правил` : `${INFO.count} документов`);
-  if (INFO.updated) parts.push(`обновлено ${INFO.updated}`);
+  if (INFO.updated) parts.push(fmtShortDate(INFO.updated));
   parts.push(INFO.source === 'github' ? 'база с GitHub' : 'поиск офлайн');
   statusEl.textContent = parts.join(' · ');
   setVersionLine();
@@ -153,9 +165,8 @@ function fmtVersion(v) {
 function setVersionLine() {
   const el = $('versionLine');
   if (!el) return;
-  const src = INFO.source === 'github' ? 'загружена с GitHub' : 'встроенная в программу';
-  const c = infoCounts();
-  el.textContent = `База: ${c.laws} законов · ${c.rules} правил · ${src}${INFO.version ? ` · ${fmtVersion(INFO.version)}` : ''}`;
+  const src = INFO.source === 'github' ? 'с GitHub' : 'встроенная';
+  el.textContent = `База ${src}${INFO.version ? ` · ${fmtVersion(INFO.version)}` : ''}`;
 }
 
 function setAuthor(a) {
@@ -190,7 +201,6 @@ async function loadAuthor() {
 
 function setHotkeyLabels() {
   hotkeyKbd.textContent = SETTINGS.hotkey;
-  $('welcomeHotkey').textContent = SETTINGS.hotkey;
   hotkeyInput.value = SETTINGS.hotkey;
 }
 
@@ -210,29 +220,23 @@ function applyAppearance() {
 
 /* --------------------------------- tabs ---------------------------------- */
 
-function welcomeSubText() {
-  if (mode === 'history') return 'Что и когда менялось в законах и правилах. Обновления сгруппированы по дате.';
-  if (mode === 'rules') return `${infoCounts().rules} правил проекта по разделам форума — ищется локально и мгновенно.`;
-  return `${infoCounts().laws} документов Конгресса и Правительства San Andreas — всё ищется локально и мгновенно.`;
-}
-
 function applyTabUi() {
   document.querySelectorAll('#tabs .tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === mode));
+  document.getElementById('app').classList.toggle('is-wiki', mode === 'wiki');
   const isHistory = mode === 'history';
   $('welcomeTitle').textContent = isHistory
     ? 'История изменений законки'
     : mode === 'rules'
       ? 'Правила проекта'
       : 'Поиск по законам San Andreas';
-  $('welcomeSub').textContent = welcomeSubText();
   $('exampleChips').hidden = isHistory;
-  $('enterHint').textContent = isHistory ? 'открыть изменения' : 'открыть документ';
 }
 
 function ensureLawsTab() {
-  if (mode !== 'history') return;
+  if (mode !== 'history' && mode !== 'wiki') return;
   mode = 'laws';
   historyView.hidden = true;
+  wikiView.hidden = true;
   docView.hidden = true;
   applyTabUi();
 }
@@ -241,10 +245,18 @@ function setTab(tab) {
   mode = tab;
   historyView.hidden = true;
   docView.hidden = true;
-  welcome.hidden = false;
   currentDoc = null;
   histSelected = null;
   applyTabUi();
+  if (tab === 'wiki') {
+    welcome.hidden = true;
+    wikiView.hidden = false;
+    if (!wikiFrame.src) wikiFrame.src = WIKI_URL;
+    qInput.blur();
+    return;
+  }
+  wikiView.hidden = true;
+  welcome.hidden = false;
   if (tab === 'history') {
     if (historyLoaded) renderHistory();
     else loadHistory();
@@ -256,7 +268,6 @@ function setTab(tab) {
 }
 
 function renderHistory() {
-  listTitle.textContent = 'История изменений';
   listCount.textContent = commits.length ? `${commits.length} ${plural(commits.length, 'изменение', 'изменения', 'изменений')}` : '';
   listEl.innerHTML = '';
   if (!commits.length) {
@@ -305,7 +316,6 @@ function renderHistory() {
 }
 
 function historyError(text) {
-  listTitle.textContent = 'История изменений';
   listCount.textContent = '';
   listEl.innerHTML = `<div class="empty">${escHtml(text)}<br><button class="ghost small retry-btn" id="histRetry">Повторить</button></div>`;
   const b = $('histRetry');
@@ -317,7 +327,6 @@ function loadHistory(force) {
     renderHistory();
     return;
   }
-  listTitle.textContent = 'История изменений';
   listCount.textContent = 'загрузка…';
   listEl.innerHTML = '<div class="empty">Загружаю изменения с GitHub…</div>';
   api.lawHistory(40).then((res) => {
@@ -674,7 +683,6 @@ const RULE_SECTIONS = [
 function renderBrowse() {
   const isRules = mode === 'rules';
   const pool = DOCS.filter((d) => (isRules ? d.kind === 'rules' : d.kind !== 'rules'));
-  listTitle.textContent = isRules ? 'Правила проекта' : 'Законодательная база';
   listCount.textContent = pool.length + ' док.';
   results = [];
   active = 0;
@@ -755,10 +763,11 @@ function penChips(r) {
 }
 
 function docBadge(docLike) {
-  if (docLike && docLike.docKind === 'rules') return { text: 'ПРВ', cls: 'rules' };
-  if (docLike && docLike.kind === 'rules') return { text: 'ПРВ', cls: 'rules' };
-  const code = String((docLike && docLike.code) || 'Закон');
-  return { text: code, cls: code.toLowerCase() };
+  const code = String((docLike && docLike.code) || '');
+  if (docLike && (docLike.kind === 'rules' || docLike.docKind === 'rules')) {
+    return { text: code || 'ПРВ', cls: 'rules' };
+  }
+  return { text: code || 'Закон', cls: (code || 'Закон').toLowerCase() };
 }
 
 function lawArticleCard(doc, a) {
@@ -792,8 +801,11 @@ function lawDocHtml(doc) {
 }
 
 function renderResults(res) {
-  listTitle.textContent = 'Результаты поиска';
   listCount.textContent = res.total ? res.total + ' найдено' : 'ничего';
+  if (res.fuzzy) {
+    const parts = Object.entries(res.fuzzy).map(([from, to]) => `${from} → ${to}`);
+    listCount.textContent += ' · исправлено: ' + parts.join(', ');
+  }
   listEl.innerHTML = '';
 
   if (!results.length) {
@@ -909,6 +921,7 @@ function showWelcome() {
   welcome.hidden = false;
   docView.hidden = true;
   historyView.hidden = true;
+  wikiView.hidden = true;
   inLawBtn.hidden = true;
   currentDoc = null;
 }
@@ -932,9 +945,9 @@ async function openArticle(id, num) {
   currentDoc = { id: doc.id, docTitle: doc.title, title: `${doc.title} — Статья ${article.num}`, url: doc.url, article };
   inLawBtn.hidden = false;
   docTitle.textContent = article.title || `Статья ${article.num}`;
+  const badge = docBadge(doc);
   docMeta.innerHTML = [
-    `<span class="meta-code">${escHtml(doc.code)}</span>`,
-    `Статья ${escHtml(article.num)}`,
+    doc.kind === 'rules' && doc.section ? escHtml(doc.section) : '',
     doc.date ? escHtml(fmtDate(doc.date)) : '',
     `<a href="#" data-url="${escHtml(doc.url)}">Открыть на форуме ↗</a>`,
   ].filter(Boolean).join(' · ');
@@ -968,7 +981,7 @@ async function openArticle(id, num) {
 
   const head = `<div class="art-head">
     <div class="art-badges">
-      <span class="code-badge code-${escHtml((doc.code || '').toLowerCase())}">${escHtml(doc.code)}</span>
+      <span class="code-badge code-${escHtml(badge.cls)}">${escHtml(badge.text)}</span>
       <span class="art-num">Статья ${escHtml(article.num)}</span>
       ${article.tag ? `<span class="art-tag">${escHtml(article.tag)}</span>` : ''}
     </div>
@@ -981,6 +994,7 @@ async function openArticle(id, num) {
   docScroll.scrollTop = 0;
   welcome.hidden = true;
   historyView.hidden = true;
+  wikiView.hidden = true;
   docView.hidden = false;
   await new Promise((r) => requestAnimationFrame(r));
 
@@ -1012,6 +1026,7 @@ async function openDoc(id, article) {
   docScroll.scrollTop = 0;
   welcome.hidden = true;
   historyView.hidden = true;
+  wikiView.hidden = true;
   docView.hidden = false;
   await new Promise((r) => requestAnimationFrame(r));
 
@@ -1389,6 +1404,12 @@ document.querySelectorAll('#tabs .tab').forEach((b) => {
   b.addEventListener('click', () => setTab(b.dataset.tab));
 });
 
+$('wikiReload').addEventListener('click', () => {
+  if (!wikiFrame.src) wikiFrame.src = WIKI_URL;
+  else wikiFrame.contentWindow.location.reload();
+});
+$('wikiOpen').addEventListener('click', () => api.openUrl(WIKI_URL));
+
 $('copyDocBtn').addEventListener('click', () => {
   if (!currentDoc) return;
   const text = docBody.innerText.replace(/\n{3,}/g, '\n\n');
@@ -1410,6 +1431,10 @@ document.addEventListener('keydown', (e) => {
       backFromHistory();
       return;
     }
+    if (!wikiView.hidden) {
+      setTab('laws');
+      return;
+    }
     if (!docView.hidden) {
       backToList();
       return;
@@ -1425,12 +1450,13 @@ document.addEventListener('keydown', (e) => {
     return;
   }
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-    if (!docView.hidden || !historyView.hidden) return;
+    if (!docView.hidden || !historyView.hidden || !wikiView.hidden) return;
     e.preventDefault();
     moveActive(e.key === 'ArrowDown' ? 1 : -1);
     return;
   }
   if (e.key === 'Enter' && document.activeElement !== qInput) {
+    if (!wikiView.hidden) return;
     e.preventDefault();
     openActive();
     return;
@@ -1447,6 +1473,7 @@ listEl.addEventListener('click', (e) => {
 });
 
 api.onShown(() => {
+  if (mode === 'wiki') return;
   setTimeout(() => {
     qInput.focus();
     qInput.select();

@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self'; connect-src https://japi.rest https://api.github.com https://raw.githubusercontent.com https://github.com">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self'; connect-src https://japi.rest https://api.github.com https://raw.githubusercontent.com https://github.com; frame-src https://wiki.nova-rp.com">
 <title>Nova Law Helper</title>
 <link rel="stylesheet" href="style.css">
 </head>
@@ -19,7 +19,6 @@
       </div>
       <div class="brand-text">
         <b>Nova Law</b>
-        <span>законы под рукой</span>
       </div>
     </div>
 
@@ -48,16 +47,19 @@
     </div>
   </header>
 
+  <nav class="tabs-bar">
+    <div class="tabs" id="tabs">
+      <button class="tab active" data-tab="laws">Законы</button>
+      <button class="tab" data-tab="rules">Правила</button>
+      <button class="tab" data-tab="wiki">Вики</button>
+      <button class="tab" data-tab="history">История</button>
+    </div>
+  </nav>
+
   <main class="body">
     <aside class="panel list-panel" id="listPanel">
       <div class="list-head">
-        <span id="listTitle">Законодательная база</span>
         <span id="listCount" class="muted"></span>
-      </div>
-      <div class="tabs" id="tabs">
-        <button class="tab active" data-tab="laws">Законы</button>
-        <button class="tab" data-tab="rules">Правила</button>
-        <button class="tab" data-tab="history">История</button>
       </div>
       <div id="list" class="list-scroll" tabindex="0"></div>
     </aside>
@@ -72,7 +74,6 @@
           </svg>
         </div>
         <h2 id="welcomeTitle">Поиск по законам San Andreas</h2>
-        <p id="welcomeSub">Введите запрос — или начните с одного из примеров.</p>
         <div class="chips" id="exampleChips">
           <button data-q="обыск">обыск</button>
           <button data-q="задержание">задержание</button>
@@ -80,12 +81,6 @@
           <button data-q="ордер">ордер</button>
           <button data-q="применение оружия">применение оружия</button>
           <button data-q="права задержанного">права задержанного</button>
-        </div>
-        <div class="welcome-hints">
-          <div><kbd>↑</kbd><kbd>↓</kbd> — выбор</div>
-          <div><kbd>Enter</kbd> — <span id="enterHint">открыть документ</span></div>
-          <div><kbd>Esc</kbd> — скрыть оверлей</div>
-          <div><kbd id="welcomeHotkey">Alt+Q</kbd> — показать снова</div>
         </div>
       </div>
 
@@ -125,6 +120,19 @@
         <div class="doc-scroll" id="histScroll">
           <article id="histBody" class="markdown history-body"></article>
         </div>
+      </div>
+
+      <div id="wikiView" class="doc-view wiki-view" hidden>
+        <div class="doc-head wiki-head">
+          <div class="doc-head-text">
+            <div class="doc-meta wiki-url">wiki.nova-rp.com</div>
+          </div>
+          <div class="doc-actions">
+            <button id="wikiReload" class="ghost" title="Перезагрузить вики">Обновить</button>
+            <button id="wikiOpen" class="ghost" title="Открыть вики в браузере">Браузер ↗</button>
+          </div>
+        </div>
+        <iframe id="wikiFrame" class="wiki-frame" title="Вики Nova RP" referrerpolicy="no-referrer"></iframe>
       </div>
     </section>
   </main>

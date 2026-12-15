@@ -75,9 +75,12 @@ function loadBundleFromDisk() {
 }
 
 function buildDoc(m) {
-  const body = stripHeader(m.markdown || '', m.posts);
+  const isRules = m.kind === 'rules';
+  const body = law.sanitizeMd(stripHeader(m.markdown || '', m.posts), isRules);
   const parsed = law.parseDocument(body, m);
-  const code = law.codeFor(m.title);
+  const code = isRules
+    ? { code: law.rulesCode(m.title, m.id), label: m.section || 'Правила проекта', order: 30 }
+    : law.codeFor(m.title);
   const articles = parsed.articles.map((a) => ({
     ...a,
     normText: law.normalize(`${a.title} ${a.chapter} ${a.text}`),
@@ -107,11 +110,79 @@ function buildDoc(m) {
   };
 }
 
+/* ----------------------- fuzzy (опечатки) ----------------------- */
+/* Словарь строится из уже загруженных текстов документов — без заранее
+   вбитых слов. Кандидаты выбираются по дистанции Дамерау–Левенштейна
+   (допустимо 1 правка, для длинных слов — 2) и частоте слова в базе. */
+
+let fuzzyIndex = null;
+
+function buildFuzzyIndex() {
+  const freq = new Map();
+  const addText = (text) => {
+    if (!text) return;
+    const toks = String(text).toLowerCase().replace(/ё/g, 'е').match(/[\p{L}]{4,}/gu) || [];
+    for (const t of toks) freq.set(t, (freq.get(t) || 0) + 1);
+  };
+  for (const d of docs) {
+    addText(d.normTitle);
+    addText(d.intro);
+    for (const a of d.articles) addText(a.normText);
+  }
+  fuzzyIndex = { freq };
+}
+
+function editDistance(a, b) {
+  // Общий префикс/суффикс срезаем — DP остаётся только на различающейся части.
+  let start = 0;
+  const minLen = Math.min(a.length, b.length);
+  while (start < minLen && a[start] === b[start]) start++;
+  let aEnd = a.length, bEnd = b.length;
+  while (aEnd > start && bEnd > start && a[aEnd - 1] === b[bEnd - 1]) { aEnd--; bEnd--; }
+  const al = aEnd - start, bl = bEnd - start;
+  if (Math.abs(al - bl) > 2) return 99;
+  const d = Array.from({ length: al + 1 }, () => new Array(bl + 1).fill(0));
+  for (let i = 0; i <= al; i++) d[i][0] = i;
+  for (let j = 0; j <= bl; j++) d[0][j] = j;
+  for (let i = 1; i <= al; i++) {
+    for (let j = 1; j <= bl; j++) {
+      const ca = a[start + i - 1], cb = b[start + j - 1];
+      const cost = ca === cb ? 0 : 1;
+      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + cost);
+      if (i > 1 && j > 1 && ca === b[start + j - 2] && a[start + i - 2] === cb) {
+        d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+      }
+    }
+  }
+  return d[al][bl];
+}
+
+function fuzzyCorrect(token) {
+  if (!fuzzyIndex) return null;
+  if (!/^[\p{L}]{4,}$/u.test(token)) return null;
+  const { freq } = fuzzyIndex;
+  if (freq.has(token)) return null;
+  const maxDist = token.length >= 7 ? 2 : 1;
+  // Словарь из текстов базы невелик (десятки тысяч слов), поэтому сканируем
+  // напрямую с отсечкой по длине — надёжнее индекса удалений.
+  let best = null;
+  for (const [w, f] of freq) {
+    if (Math.abs(w.length - token.length) > maxDist) continue;
+    if (!(f >= 2 || token.length >= 6)) continue;
+    const dist = editDistance(token, w);
+    if (dist > maxDist) continue;
+    if (!(f >= 2 || (dist === 1 && token.length >= 6 && f >= 1))) continue;
+    if (!best || dist < best.dist || (dist === best.dist && f > best.f)) best = { w, dist, f };
+  }
+  return best ? best.w : null;
+}
+
 function applyBundle(bundle, source) {
   lawsUpdate.validateBundle(bundle);
   docs = bundle.docs.map(buildDoc);
   dataVersion = bundle.generatedAt;
   dataSource = source;
+  buildFuzzyIndex();
 }
 
 function loadDocs() {
@@ -285,8 +356,12 @@ function snippetAround(doc, offset) {
   return (start > 0 ? '… ' : '') + cleanSnippet(doc.body.slice(start, end)) + (end < doc.body.length ? ' …' : '');
 }
 
+function normalizeArticleSeparators(s) {
+  return String(s || '').replace(/(\d)\s*[/,]\s*(\d)/g, '$1.$2');
+}
+
 function buildSearchQuery(query) {
-  const raw = normalize(query).trim();
+  const raw = normalizeArticleSeparators(normalize(query)).trim();
   const tokens = raw.match(/[\p{L}\p{N}]+/gu) || [];
   if (!tokens.length) return null;
   const phrase = /\d+[.,]\d+/.test(raw) || /статья\s*\d/.test(raw);
@@ -325,6 +400,21 @@ function search(query, limit = 40, kindFilter) {
       return { query: raw, total: found.length, results: found.slice(0, limit), articleQuery: artQ.num };
     }
     // Если такой статьи нет — обычный текстовый поиск ниже.
+  }
+
+  // Опечатки: токен, которого нет в словаре загруженных текстов, заменяем
+  // ближайшим по правкам словом (исходный токен всё равно нигде не встретится).
+  let fuzzy = null;
+  if (!q.phrase) {
+    q.tokens = q.tokens.map((t) => {
+      const to = fuzzyCorrect(t);
+      if (to && to !== t) {
+        if (!fuzzy) fuzzy = {};
+        fuzzy[t] = to;
+        return to;
+      }
+      return t;
+    });
   }
 
   const results = [];
@@ -410,7 +500,7 @@ function search(query, limit = 40, kindFilter) {
   }
 
   results.sort((a, b) => b.score - a.score || a.codeOrder - b.codeOrder || numericCompare(a.num, b.num));
-  return { query: raw, total: results.length, results: results.slice(0, limit), articleQuery: artQ ? artQ.num : null };
+  return { query: raw, total: results.length, results: results.slice(0, limit), articleQuery: artQ ? artQ.num : null, fuzzy };
 }
 
 function foundPush(arr, item) {
