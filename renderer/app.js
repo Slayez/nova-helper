@@ -42,6 +42,7 @@ let commits = [];
 let histActive = -1;
 let histSelected = null;
 let historyLoaded = false;
+const commitCache = new Map();
 let updateBusy = false;
 
 /* -------------------------------- helpers -------------------------------- */
@@ -78,6 +79,36 @@ function plural(n, one, few, many) {
   if (b > 1 && b < 5) return few;
   if (b === 1) return one;
   return many;
+}
+
+const MONTHS = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
+
+function dateObj(iso) {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+function dayKey(iso) {
+  const d = dateObj(iso);
+  if (!d) return String(iso || '').slice(0, 10);
+  return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+}
+
+function dayLabel(iso) {
+  const d = dateObj(iso);
+  if (!d) return fmtDate(iso);
+  return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
+}
+
+function timeLabel(iso) {
+  const d = dateObj(iso);
+  if (!d) return '';
+  return d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+}
+
+function cleanMessage(msg) {
+  const s = String(msg || '').replace(/^\s*laws:\s*/i, '').trim();
+  return s ? s.charAt(0).toUpperCase() + s.slice(1) : '';
 }
 
 function toast(text) {
@@ -152,7 +183,7 @@ function setHotkeyLabels() {
 /* --------------------------------- tabs ---------------------------------- */
 
 function welcomeSubText() {
-  if (mode === 'history') return 'Коммиты репозитория nova-laws: что и когда менялось в законке.';
+  if (mode === 'history') return 'Что и когда менялось в законах. Обновления сгруппированы по дате.';
   return `${INFO.count} документов Конгресса и Правительства San Andreas — всё ищется локально и мгновенно.`;
 }
 
@@ -162,7 +193,7 @@ function applyTabUi() {
   $('welcomeTitle').textContent = isHistory ? 'История изменений законки' : 'Поиск по законам San Andreas';
   $('welcomeSub').textContent = welcomeSubText();
   $('exampleChips').hidden = isHistory;
-  $('enterHint').textContent = isHistory ? 'открыть коммит' : 'открыть документ';
+  $('enterHint').textContent = isHistory ? 'открыть изменения' : 'открыть документ';
 }
 
 function ensureLawsTab() {
@@ -193,26 +224,48 @@ function setTab(tab) {
 
 function renderHistory() {
   listTitle.textContent = 'История изменений';
-  listCount.textContent = commits.length ? `${commits.length} ${plural(commits.length, 'коммит', 'коммита', 'коммитов')}` : '';
+  listCount.textContent = commits.length ? `${commits.length} ${plural(commits.length, 'изменение', 'изменения', 'изменений')}` : '';
   listEl.innerHTML = '';
   if (!commits.length) {
-    listEl.innerHTML = '<div class="empty">В репозитории пока нет коммитов.</div>';
+    listEl.innerHTML = '<div class="empty">Изменений пока нет.</div>';
     return;
   }
+
+  const groups = [];
+  const byDay = new Map();
   commits.forEach((c, i) => {
-    const card = document.createElement('div');
-    card.className = 'hist-card';
-    card.dataset.i = String(i);
-    card.innerHTML = `
-      <div class="hist-top">
-        <span class="hist-date">${escHtml(fmtDate(c.date))}</span>
-        <span class="hist-sha">${escHtml(c.short)}</span>
-      </div>
-      <div class="hist-msg">${escHtml(c.message || 'Без описания')}</div>
-      <div class="hist-author">${escHtml(c.author || '')}</div>`;
-    card.addEventListener('click', () => openCommit(c, i));
-    listEl.appendChild(card);
+    const key = dayKey(c.date);
+    let group = byDay.get(key);
+    if (!group) {
+      group = { key, date: c.date, items: [] };
+      byDay.set(key, group);
+      groups.push(group);
+    }
+    group.items.push({ c, i });
   });
+
+  groups.forEach((group) => {
+    const head = document.createElement('div');
+    head.className = 'hist-day';
+    head.innerHTML = `<span>${escHtml(dayLabel(group.date))}</span>
+      <span class="hist-day-count">${group.items.length} ${plural(group.items.length, 'изменение', 'изменения', 'изменений')}</span>`;
+    listEl.appendChild(head);
+
+    group.items.forEach(({ c, i }) => {
+      const card = document.createElement('div');
+      card.className = 'hist-card';
+      card.dataset.i = String(i);
+      card.innerHTML = `
+        <div class="hist-top">
+          <span class="hist-time">${escHtml(timeLabel(c.date))}</span>
+          <span class="hist-author">${escHtml(c.author || '')}</span>
+        </div>
+        <div class="hist-msg">${escHtml(cleanMessage(c.message) || 'Обновление законки')}</div>`;
+      card.addEventListener('click', () => openCommit(c, i));
+      listEl.appendChild(card);
+    });
+  });
+
   histActive = histSelected ? commits.findIndex((c) => c.sha === histSelected.sha) : -1;
   setActive(histActive >= 0 ? histActive : 0);
 }
@@ -232,24 +285,30 @@ function loadHistory(force) {
   }
   listTitle.textContent = 'История изменений';
   listCount.textContent = 'загрузка…';
-  listEl.innerHTML = '<div class="empty">Загружаю историю с GitHub…</div>';
+  listEl.innerHTML = '<div class="empty">Загружаю изменения с GitHub…</div>';
   api.lawHistory(40).then((res) => {
     if (mode !== 'history') return;
     if (!res || !res.ok) {
-      historyError(res && res.error ? `Не удалось загрузить историю: ${res.error}` : 'Не удалось загрузить историю.');
+      historyError(res && res.error ? `Не удалось загрузить изменения: ${res.error}` : 'Не удалось загрузить изменения.');
       return;
     }
     commits = res.commits || [];
     historyLoaded = true;
     renderHistory();
   }).catch((e) => {
-    if (mode === 'history') historyError(`Не удалось загрузить историю: ${e.message || e}`);
+    if (mode === 'history') historyError(`Не удалось загрузить изменения: ${e.message || e}`);
   });
 }
 
 /* ------------------------------- history view ---------------------------- */
 
 const STATUS_LABELS = { added: 'добавлен', modified: 'изменён', removed: 'удалён', renamed: 'переименован', copied: 'скопирован' };
+
+const LAW_KINDS = {
+  added: { label: 'Новый закон', cls: 'added' },
+  removed: { label: 'Удалён', cls: 'removed' },
+  modified: { label: 'Изменён', cls: 'modified' },
+};
 
 function diffHtml(patch) {
   const lines = String(patch || '').split('\n');
@@ -272,23 +331,117 @@ function commitFileTitle(name) {
   return String(name || '').replace(/^laws\//, '').replace(/\.md$/, '');
 }
 
-function renderCommit(c) {
-  histTitle.textContent = (c.message || '').split('\n')[0] || 'Коммит ' + c.short;
-  histMeta.innerHTML = [
-    c.author ? escHtml(c.author) : '',
-    c.date ? escHtml(new Date(c.date).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })) : '',
-    `<span class="meta-code">${escHtml(c.short)}</span>`,
-    `${c.files.length} ${plural(c.files.length, 'файл', 'файла', 'файлов')}`,
-  ].filter(Boolean).join(' · ');
+function articlesCount(n) {
+  return `${n} ${plural(n, 'статья', 'статьи', 'статей')}`;
+}
 
-  const files = [...c.files].sort((a, b) => {
-    const al = a.filename.startsWith('laws/') ? 0 : 1;
-    const bl = b.filename.startsWith('laws/') ? 0 : 1;
-    return al - bl || a.filename.localeCompare(b.filename, 'ru');
-  });
-  const body = files.map((f) => {
+function changeCountText(summary) {
+  const s = summary || {};
+  const parts = [];
+  if (s.added) parts.push(`+${s.added} ${plural(s.added, 'статья', 'статьи', 'статей')}`);
+  if (s.removed) parts.push(`−${s.removed} ${plural(s.removed, 'статья', 'статьи', 'статей')}`);
+  if (s.changed) parts.push(`~${s.changed} ${plural(s.changed, 'статья', 'статьи', 'статей')}`);
+  return parts.join(' · ') || 'Без изменений по статьям';
+}
+
+function articleRow(a, type) {
+  const sign = type === 'added' ? '+' : type === 'removed' ? '−' : '~';
+  const head = `<div class="art-change ${type}">
+    <div class="art-change-head">
+      <span class="art-sign">${sign}</span>
+      <span class="art-change-num">ст. ${escHtml(String(a.num))}</span>
+      <span class="art-change-title">${escHtml(a.title || '')}</span>
+    </div>`;
+  return type === 'changed' ? head : `${head}</div>`;
+}
+
+function detailHtml(d) {
+  if (d.textChanged) {
+    const lines = [];
+    (d.removed || []).forEach((s) => lines.push(`<div class="td-line del"><span class="td-sign">−</span><span>${escHtml(s)}</span></div>`));
+    (d.added || []).forEach((s) => lines.push(`<div class="td-line add"><span class="td-sign">+</span><span>${escHtml(s)}</span></div>`));
+    if (!lines.length) lines.push('<div class="td-line muted">Изменена формулировка или оформление.</div>');
+    return `<div class="art-detail text">
+      <span class="ad-label">${escHtml(d.label || 'Текст статьи')}</span>
+      <div class="td-lines">${lines.join('')}</div>
+    </div>`;
+  }
+  return `<div class="art-detail">
+    <span class="ad-label">${escHtml(d.label || '')}</span>
+    <span class="ad-from">${escHtml(d.from || '—')}</span>
+    <span class="ad-arrow">→</span>
+    <span class="ad-to">${escHtml(d.to || '—')}</span>
+  </div>`;
+}
+
+function artGroup(title, rows, count, collapsed) {
+  return `<details class="art-group" ${collapsed ? '' : 'open'}>
+    <summary class="art-group-title">${escHtml(title)} <span class="art-group-count">${count}</span></summary>
+    ${rows}
+  </details>`;
+}
+
+function lawChangeHtml(x) {
+  const kind = LAW_KINDS[x.kind] ? x.kind : 'modified';
+  const label = LAW_KINDS[kind].label;
+  const ac = x.articleChanges || { added: [], removed: [], changed: [] };
+  const added = ac.added || [];
+  const removed = ac.removed || [];
+  const changed = ac.changed || [];
+  const totalChanges = added.length + removed.length + changed.length;
+  const collapseGroups = totalChanges > 20;
+
+  let body = '';
+  if (kind === 'added') {
+    body = `<div class="law-note">Добавлен в базу · ${articlesCount(x.articleCount || 0)}</div>`;
+  } else if (kind === 'removed') {
+    body = `<div class="law-note">Исключён из базы · было ${articlesCount(x.articleCount || 0)}</div>`;
+  } else if (x.unavailable) {
+    body = '<div class="law-note warn">Не удалось сравнить версии по статьям.</div>';
+  } else {
+    const hasArticles = totalChanges > 0;
+    body = `<div class="law-note">${hasArticles ? changeCountText(x.summary) : 'Изменены общие положения или оформление закона.'}</div>`;
+    if (!hasArticles) {
+      const tc = x.textChanges || {};
+      if ((tc.removed || []).length || (tc.added || []).length) {
+        body += `<div class="art-group open text-group">
+          ${detailHtml({ label: 'Что изменилось в тексте', textChanged: true, removed: tc.removed, added: tc.added })}
+        </div>`;
+      }
+    }
+    if (added.length) {
+      body += artGroup('Новые статьи', added.map((a) => articleRow(a, 'added')).join(''), added.length, collapseGroups);
+    }
+    if (removed.length) {
+      body += artGroup('Удалённые статьи', removed.map((a) => articleRow(a, 'removed')).join(''), removed.length, collapseGroups);
+    }
+    if (changed.length) {
+      const rows = changed.map((a) => `${articleRow(a, 'changed')}
+        <div class="art-details">${(a.details || []).map(detailHtml).join('')}</div>
+      </div>`).join('');
+      body += artGroup('Изменённые статьи', rows, changed.length, collapseGroups);
+    }
+  }
+
+  const raw = x.patch
+    ? `<details class="raw-diff"><summary>Построчный diff</summary><pre class="diff">${diffHtml(x.patch)}</pre></details>`
+    : '';
+
+  return `<section class="law-change ${kind}">
+    <div class="law-head">
+      <span class="law-badge ${kind}">${label}</span>
+      <span class="law-title">${escHtml(x.title || commitFileTitle(x.file))}</span>
+      <span class="law-stat"><b class="plus">+${x.additions || 0}</b> <b class="minus">−${x.deletions || 0}</b></span>
+    </div>
+    ${body}
+    ${raw}
+  </section>`;
+}
+
+function fallbackFilesHtml(files) {
+  return (files || []).map((f) => {
     const patch = f.patch
-      ? `<pre class="diff">${diffHtml(f.patch)}</pre>`
+      ? `<details class="raw-diff"><summary>Построчный diff</summary><pre class="diff">${diffHtml(f.patch)}</pre></details>`
       : '<div class="diff-empty">GitHub не отдал построчный diff для этого файла — файл слишком большой или бинарный.</div>';
     return `<div class="commit-file">
       <div class="commit-file-head">
@@ -299,10 +452,79 @@ function renderCommit(c) {
       ${patch}
     </div>`;
   }).join('');
-  histBody.innerHTML = `
-    <div class="commit-full">${escHtml(c.message || '')}</div>
-    <div class="commit-summary">Изменено файлов: ${c.files.length}</div>
-    ${body || '<div class="empty">В коммите нет изменённых файлов.</div>'}`;
+}
+
+function serviceFilesHtml(files) {
+  if (!files.length) return '';
+  const rows = files.map((f) => `<div class="service-file">
+    <span class="file-status st-${escHtml(f.status)}">${escHtml(STATUS_LABELS[f.status] || f.status)}</span>
+    <span class="file-name">${escHtml(f.filename)}</span>
+    <span class="file-stat"><b class="plus">+${f.additions}</b> <b class="minus">−${f.deletions}</b></span>
+  </div>`).join('');
+  return `<details class="service-files">
+    <summary>Служебные файлы · ${files.length}</summary>
+    ${rows}
+  </details>`;
+}
+
+function renderCommit(c) {
+  histTitle.textContent = cleanMessage(c.message).split('\n')[0] || `Изменение от ${fmtDate(c.date)}`;
+  histMeta.innerHTML = [
+    c.date ? `${escHtml(dayLabel(c.date))}, ${escHtml(timeLabel(c.date))}` : '',
+    c.author ? escHtml(c.author) : '',
+    `${c.files.length} ${plural(c.files.length, 'файл', 'файла', 'файлов')}`,
+    `<span class="meta-code" title="Версия на GitHub">${escHtml(c.short)}</span>`,
+  ].filter(Boolean).join(' · ');
+
+  const changes = Array.isArray(c.lawChanges) ? c.lawChanges : [];
+  const kindRank = { added: 0, modified: 1, removed: 2 };
+  const orderedChanges = changes
+    .map((x, i) => ({ x, i }))
+    .sort((a, b) => (kindRank[a.x.kind] ?? 1) - (kindRank[b.x.kind] ?? 1) || a.i - b.i)
+    .map((v) => v.x);
+  const lawFiles = new Set();
+  changes.forEach((x) => {
+    if (x.file) lawFiles.add(x.file);
+    if (x.previousFile) lawFiles.add(x.previousFile);
+  });
+  const otherFiles = (c.files || []).filter((f) => {
+    return !lawFiles.has(f.filename) && !(f.previous_filename && lawFiles.has(f.previous_filename));
+  });
+
+  const newLaws = changes.filter((x) => x.kind === 'added').length;
+  const modifiedLaws = changes.filter((x) => x.kind !== 'added' && x.kind !== 'removed').length;
+  const removedLaws = changes.filter((x) => x.kind === 'removed').length;
+  let addedArticles = 0;
+  let removedArticles = 0;
+  let changedArticles = 0;
+  changes.forEach((x) => {
+    const s = x.summary || {};
+    addedArticles += s.added || 0;
+    removedArticles += s.removed || 0;
+    changedArticles += s.changed || 0;
+  });
+
+  const chips = [];
+  if (newLaws) chips.push(`${newLaws} ${plural(newLaws, 'новый закон', 'новых закона', 'новых законов')}`);
+  if (modifiedLaws) chips.push(`${modifiedLaws} ${plural(modifiedLaws, 'изменённый закон', 'изменённых закона', 'изменённых законов')}`);
+  if (removedLaws) chips.push(`${removedLaws} ${plural(removedLaws, 'удалённый закон', 'удалённых закона', 'удалённых законов')}`);
+  if (addedArticles) chips.push(`+${addedArticles} ${plural(addedArticles, 'статья', 'статьи', 'статей')}`);
+  if (removedArticles) chips.push(`−${removedArticles} ${plural(removedArticles, 'статья', 'статьи', 'статей')}`);
+  if (changedArticles) chips.push(`~${changedArticles} ${plural(changedArticles, 'статья', 'статьи', 'статей')}`);
+
+  const summary = `<div class="change-summary">
+    <div class="change-summary-title">Что изменилось</div>
+    <div class="change-chips">${chips.length ? chips.map((t) => `<span class="change-chip">${t}</span>`).join('') : '<span class="change-chip muted">Только служебные файлы</span>'}</div>
+  </div>`;
+
+  const lawCards = orderedChanges.map(lawChangeHtml).join('');
+  const fallback = changes.length ? '' : fallbackFilesHtml(c.files);
+  const service = serviceFilesHtml(otherFiles);
+
+  histBody.innerHTML = `${summary}
+    ${c.changesError ? `<div class="law-note warn">Не удалось полностью разобрать изменения: ${escHtml(c.changesError)}</div>` : ''}
+    ${lawCards || fallback || '<div class="empty">В этом обновлении нет изменённых законов.</div>'}
+    ${service}`;
   histScroll.scrollTop = 0;
 }
 
@@ -312,15 +534,20 @@ async function openCommit(c, index) {
   welcome.hidden = true;
   docView.hidden = true;
   historyView.hidden = false;
-  histTitle.textContent = c.message || 'Коммит ' + c.short;
-  histMeta.textContent = `${c.short} · загрузка…`;
-  histBody.innerHTML = '<div class="empty">Загружаю изменения с GitHub…</div>';
+  histTitle.textContent = cleanMessage(c.message).split('\n')[0] || `Изменение от ${fmtDate(c.date)}`;
+  histMeta.textContent = `${dayLabel(c.date)}, ${timeLabel(c.date)} · сравниваю статьи…`;
+  histBody.innerHTML = '<div class="empty">Загружаю и сравниваю версии законов…</div>';
+  if (commitCache.has(c.sha)) {
+    renderCommit(commitCache.get(c.sha));
+    return;
+  }
   const res = await api.lawCommit(c.sha);
   if (!histSelected || histSelected.sha !== c.sha) return;
   if (!res || !res.ok) {
-    histBody.innerHTML = `<div class="empty">Не удалось загрузить коммит: ${escHtml((res && res.error) || 'ошибка')}</div>`;
+    histBody.innerHTML = `<div class="empty">Не удалось загрузить изменения: ${escHtml((res && res.error) || 'ошибка')}</div>`;
     return;
   }
+  commitCache.set(c.sha, res.commit);
   renderCommit(res.commit);
 }
 

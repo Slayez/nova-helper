@@ -735,6 +735,12 @@ function setupIpc() {
   ipcMain.handle('laws:commit', async (_e, sha) => {
     try {
       const commit = await lawsUpdate.fetchCommit(sha);
+      try {
+        commit.lawChanges = await lawsUpdate.fetchLawChanges(commit);
+      } catch (e) {
+        commit.lawChanges = [];
+        commit.changesError = String((e && e.message) || e);
+      }
       return { ok: true, commit };
     } catch (e) {
       return { ok: false, error: String((e && e.message) || e) };
