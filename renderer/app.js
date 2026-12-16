@@ -36,7 +36,7 @@ const AUTHOR_FALLBACK = { name: 'Slayez', username: 'slayez_ru', avatar: 'assets
 
 let DOCS = [];
 let INFO = { count: 0, updated: '' };
-let SETTINGS = { hotkey: 'Alt+Q', pinOnBlur: false, opacity: 0.96, theme: 'nova', checkUpdates: true, role: '' };
+let SETTINGS = { hotkey: 'Alt+Q', pinOnBlur: false, opacity: 0.96, theme: 'nova', checkUpdates: true };
 let appUpdateInfo = null;
 let appUpdateBusy = false;
 let results = [];
@@ -226,71 +226,6 @@ async function loadAuthor() {
 const QUERY_HISTORY_KEY = 'nova.queryHistory.v1';
 const DEFAULT_CHIPS = ['обыск', 'задержание', 'статья 6.2', 'ордер', 'применение оружия', 'права задержанного'];
 
-/* Пресеты ролей: стартовые чипсы, закреплённые документы (код или часть названия), вкладка по умолчанию. */
-const ROLE_PRESETS = {
-  police: {
-    label: 'Полицейский',
-    tab: 'laws',
-    chips: ['задержание', 'обыск', 'права задержанного', 'применение оружия', 'рейд', 'ордер'],
-    pinned: ['ПК', 'УК', 'АК'],
-  },
-  lawyer: {
-    label: 'Адвокат',
-    tab: 'laws',
-    chips: ['права задержанного', 'ходатайство', 'обжалование', 'конфиденциальная беседа', 'адвокат'],
-    pinned: ['ПК', 'Конституция', 'Об адвокатской деятельности'],
-  },
-  judge: {
-    label: 'Судья',
-    tab: 'laws',
-    chips: ['обжалование', 'ходатайство', 'постановление', 'рассмотрение дела', 'приговор'],
-    pinned: ['СК', 'КС', 'ПК'],
-  },
-  prosecutor: {
-    label: 'Прокурор',
-    tab: 'laws',
-    chips: ['ордер', 'надзор', 'рейд', 'постановление', 'обвинение'],
-    pinned: ['ПК', 'УК', 'СК'],
-  },
-};
-
-function rolePreset() {
-  const r = SETTINGS && SETTINGS.role;
-  return r && ROLE_PRESETS[r] ? ROLE_PRESETS[r] : null;
-}
-
-function findDocByPin(pin) {
-  return (
-    DOCS.find((d) => d.code === pin) ||
-    DOCS.find((d) => (d.title || '').toLowerCase().includes(String(pin).toLowerCase()))
-  );
-}
-
-function pinnedDocs() {
-  const preset = rolePreset();
-  if (!preset) return [];
-  const out = [];
-  const seen = new Set();
-  for (const pin of preset.pinned) {
-    const d = findDocByPin(pin);
-    if (d && !seen.has(d.id)) {
-      seen.add(d.id);
-      out.push(d);
-    }
-  }
-  return out;
-}
-
-function applyRole(role, goTab) {
-  SETTINGS.role = role || '';
-  const sel = $('roleSelect');
-  if (sel) sel.value = SETTINGS.role;
-  renderWelcomeChips();
-  const preset = rolePreset();
-  if (goTab && preset && preset.tab) setTab(preset.tab);
-  else if (!panelOpen() && docView.hidden && !query.trim() && mode !== 'history' && mode !== 'wiki') renderBrowse();
-}
-
 function loadQueryHistory() {
   try {
     const raw = JSON.parse(localStorage.getItem(QUERY_HISTORY_KEY) || '{}');
@@ -319,9 +254,7 @@ function renderWelcomeChips() {
     .sort((a, b) => b[1] - a[1])
     .map(([q]) => q)
     .filter((q) => q.length >= 2);
-  const preset = rolePreset();
-  const roleChips = preset ? preset.chips : [];
-  const chips = [...roleChips, ...recent, ...DEFAULT_CHIPS]
+  const chips = [...recent, ...DEFAULT_CHIPS]
     .filter((q, i, arr) => arr.indexOf(q) === i)
     .slice(0, 8);
   box.innerHTML = '';
@@ -838,32 +771,6 @@ function renderBrowse() {
   active = 0;
   listEl.innerHTML = '';
 
-  /* Закреплённые документы роли — сверху, без дублей в группах ниже. */
-  let pinnedIds = new Set();
-  if (!isRules && typeFilter === 'all' && statusFilter === 'all') {
-    const pinned = pinnedDocs().filter((d) => pool.some((p) => p.id === d.id));
-    if (pinned.length) {
-      pinnedIds = new Set(pinned.map((d) => d.id));
-      const head = document.createElement('div');
-      head.className = 'section-label pinned-label';
-      head.textContent = `Закреплено · ${rolePreset().label}`;
-      listEl.appendChild(head);
-      for (const d of pinned) {
-        const row = document.createElement('div');
-        row.className = 'doc-row pinned-row';
-        row.dataset.id = d.id;
-        const ico = docIco(d, false);
-        row.innerHTML = `
-          <div class="doc-ico code-badge code-${escHtml(ico.cls)}" title="${escHtml(ico.label)}">${escHtml(ico.text)}</div>
-          <div class="doc-name">${escHtml(d.title)}</div>
-          <div class="doc-kind">★</div>`;
-        row.addEventListener('click', () => openDoc(d.id, null));
-        listEl.appendChild(row);
-      }
-      pool = pool.filter((d) => !pinnedIds.has(d.id));
-    }
-  }
-
   const groups = isRules
     ? RULE_SECTIONS.map((s) => [s, s]).concat([['', 'Прочее']])
     : [
@@ -1295,43 +1202,15 @@ function calcTotals() {
 
 function protocolLine() {
   if (!calcItems.length) return '';
-  const t = calcTotals();
-  const f = t.factor;
   const codeOrder = ['УК', 'ДК', 'АК'];
-  const codes = Array.from(new Set(calcItems.map((e) => e.code || 'УК'))).sort(
-    (a, b) => (codeOrder.includes(a) ? codeOrder.indexOf(a) : 99) - (codeOrder.includes(b) ? codeOrder.indexOf(b) : 99)
-  );
-  const money = (mn, mx) => (mn === mx ? fmtMoney(mn) : `${fmtMoney(mn)}–${fmtMoney(mx)}`);
-  const bits = [];
-  let fineCodes = 0;
-  for (const code of codes) {
-    const bc = t.byCode[code];
-    if (!bc) continue;
-    const nums = calcItems.filter((e) => (e.code || 'УК') === code).map((e) => e.num).join(' ');
-    const det = [];
-    if (bc.hasSentence || bc.hasTerm) {
-      const sMin = bc.sMin * f;
-      const sMax = bc.sMax * f;
-      const sent = bc.hasSentence ? fmtSentence(Math.round(sMin)) + (sMin !== sMax ? `–${fmtSentence(Math.round(sMax))}` : '') : '';
-      const tMin = Math.round(bc.tMin * f);
-      const tMax = Math.round(bc.tMax * f);
-      const mins = tMin === tMax ? `${tMin} мин` : `${tMin}–${tMax} мин`;
-      det.push(`лишение свободы ${sent}${sent && bc.hasTerm ? ' ' : ''}${bc.hasTerm ? `(≈ ${mins})` : ''}`.trim());
-    }
-    if (bc.hasFine) {
-      fineCodes++;
-      det.push(`штраф ${money(Math.round(bc.fMin * f), Math.round(bc.fMax * f))}`);
-    }
-    if (bc.maxStars) det.push(`запрет на госслужбу ${BAN_YEARS[bc.maxStars] || '—'} лет`);
-    bits.push(`${nums} ${code}${det.length ? ' — ' + det.join('; ') : ''}.`);
+  const lines = [];
+  for (const code of codeOrder) {
+    const items = calcItems.filter((e) => (e.code || 'УК') === code);
+    if (!items.length) continue;
+    const nums = items.map((e) => e.num).join(' ');
+    lines.push(nums + ' ' + code);
   }
-  if (fineCodes > 1 && t.hasFine) bits.push(`Общая сумма штрафов: ${money(Math.round(t.fineMin), Math.round(t.fineMax))}.`);
-  const hasMit = MITIGATING.some((_, i) => calcFlags.mit && calcFlags.mit[i]);
-  const adj = [];
-  if (hasMit) adj.push(`смягчающие обстоятельства учтены (−${calcFlags.mitPct}%)`);
-  if (calcFlags.rec) adj.push(`рецидив (+${calcFlags.recPct}%)`);
-  if (adj.length) bits.push(adj.join(', ').replace(/^./, (c) => c.toUpperCase()) + '.');
-  return bits.join(' ');
+  return lines.join('\n');
 }
 
 function resetCalc() {
@@ -1764,7 +1643,7 @@ async function ensureRightsLoaded() {
   const fallback =
     '<p>Вы имеете право хранить молчание. Всё, что вы скажете, может и будет использовано против вас. Вы имеете право на адвоката.</p><p>Если права не ясны — сотрудник обязан разъяснить повторно (ПК 5.5.1).</p>';
   try {
-    const pc = findDocByPin('ПК');
+    const pc = DOCS.find((d) => d.code === 'ПК');
     let html = '';
     if (pc) {
       const data = await api.getArticle(pc.id, '5.5');
@@ -2703,7 +2582,7 @@ $('checkBody')?.addEventListener('click', async (e) => {
     openTimer();
     return;
   }
-  const pc = findDocByPin('ПК');
+  const pc = DOCS.find((d) => d.code === 'ПК');
   if (pc) openArticle(pc.id, link.dataset.checkNum);
 });
 
@@ -2739,16 +2618,6 @@ $('autoUpdateCheck').addEventListener('change', (e) => {
   api.setSettings({ checkUpdates: e.target.checked }).then((res) => { SETTINGS = res.settings; });
 });
 
-/* Роль-пресет: чипсы, закреплённые документы и вкладка по умолчанию. */
-$('roleSelect')?.addEventListener('change', (e) => {
-  const role = e.target.value || '';
-  api.setSettings({ role }).then((res) => {
-    SETTINGS = res.settings;
-    applyRole(SETTINGS.role, true);
-    const preset = rolePreset();
-    toast(preset ? `Роль: ${preset.label} — чипсы и закреплённые документы обновлены` : 'Роль отключена');
-  });
-});
 $('histBack').addEventListener('click', backFromHistory);
 $('histGithub').addEventListener('click', () => {
   if (histSelected) api.openUrl(histSelected.url);
@@ -2882,8 +2751,6 @@ api.onSettings((s) => {
   pinCheck.checked = s.pinOnBlur;
   const auc = $('autoUpdateCheck');
   if (auc) auc.checked = s.checkUpdates !== false;
-  const rs = $('roleSelect');
-  if (rs) rs.value = s.role || '';
 });
 
 if (api.onAppUpdateAvailable) {
@@ -2909,10 +2776,6 @@ async function init() {
   pinCheck.checked = SETTINGS.pinOnBlur;
   const aucInit = $('autoUpdateCheck');
   if (aucInit) aucInit.checked = SETTINGS.checkUpdates !== false;
-  const roleSel = $('roleSelect');
-  if (roleSel) roleSel.value = SETTINGS.role || '';
-  const rp = rolePreset();
-  if (rp && rp.tab) mode = rp.tab;
   setStatus();
   loadAuthor();
   updateCalcBadge();

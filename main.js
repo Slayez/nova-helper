@@ -983,7 +983,6 @@ function publicSettings() {
     opacity: settings.opacity,
     theme: settings.theme,
     checkUpdates: settings.checkUpdates !== false,
-    role: settings.role || '',
   };
 }
 
@@ -1197,9 +1196,6 @@ function setupIpc() {
       settings.theme = patch.theme;
     }
     if (typeof patch.checkUpdates === 'boolean') settings.checkUpdates = patch.checkUpdates;
-    if (typeof patch.role === 'string' && ['', 'police', 'lawyer', 'judge', 'prosecutor'].includes(patch.role)) {
-      settings.role = patch.role;
-    }
     saveSettings();
     updateTray();
     return { settings: publicSettings(), hotkeyError };

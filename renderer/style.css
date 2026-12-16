@@ -1456,7 +1456,6 @@ mark.find-current {
   display: inline-flex; align-items: center; justify-content: center;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
 }
-.pinned-label { color: #ffcf6e; }
 .ghost.small.in { color: #8bf0bc; border-color: rgba(92, 225, 165, 0.45); }
 
 .tool-body { padding: 4px 2px 18px; max-width: 860px; }
