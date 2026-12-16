@@ -27,24 +27,32 @@
         <circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.6-3.6"></path>
       </svg>
       <input id="q" type="text" autocomplete="off" spellcheck="false" placeholder="Поиск по законодательству — обыск, статья 6.2, задержание…">
-      <button id="clearBtn" class="clear" hidden title="Очистить">✕</button>
+      <button id="clearBtn" class="clear" hidden title="Очистить поиск" aria-label="Очистить поиск">✕</button>
       <kbd id="hotkeyKbd" class="hotkey">Alt+Q</kbd>
     </div>
 
     <div class="tools">
-      <button id="updateBtn" class="tool" title="Обновить законку с GitHub">
+      <button id="calcBtn" class="tool tool-text" title="Калькулятор наказания: отмеченные статьи УК → суммарный срок и штраф, строка для протокола" aria-label="Калькулятор наказания">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v3M12 6L5 6m7 0h7M5 6l-2.5 6a3.2 3.2 0 0 0 5 0L5 6zm14 0l-2.5 6a3.2 3.2 0 0 0 5 0L19 6zM12 6v13M8 21h8"/></svg>
+        <span>Кальк.</span><span id="calcCount" class="tool-badge" hidden>0</span>
+      </button>
+      <button id="timerBtn" class="tool tool-text" title="Таймер задержания с процессуальными сроками и правами задержанного" aria-label="Таймер задержания">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9 2h6"/></svg>
+        <span>Таймер</span>
+      </button>
+      <button id="updateBtn" class="tool" title="Обновить законку с GitHub" aria-label="Обновить законку с GitHub">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/></svg>
       </button>
-      <button id="pinBtn" class="tool" title="Не скрывать при потере фокуса">
+      <button id="pinBtn" class="tool" title="Не скрывать при потере фокуса" aria-label="Не скрывать при потере фокуса" aria-pressed="false">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5M9 3h6l-1 7 4 3v2H6v-2l4-3-1-7z"/></svg>
       </button>
-      <button class="tool donate-btn" title="Пожертвовать автору">
+      <button class="tool donate-btn" title="Пожертвовать автору" aria-label="Пожертвовать автору">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1L12 21.2l7.8-7.8 1-1a5.5 5.5 0 0 0 0-7.8z"/></svg>
       </button>
-      <button id="settingsBtn" class="tool" title="Настройки">
+      <button id="settingsBtn" class="tool" title="Настройки" aria-label="Настройки" aria-expanded="false">
         <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
       </button>
-      <button id="closeBtn" class="tool close" title="Скрыть (Esc)">
+      <button id="closeBtn" class="tool close" title="Скрыть (Esc)" aria-label="Скрыть оверлей">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
       </button>
     </div>
@@ -63,6 +71,21 @@
     <aside class="panel list-panel" id="listPanel">
       <div class="list-head">
         <span id="listCount" class="muted"></span>
+        <div class="filters" aria-label="Фильтры поиска">
+          <select id="typeFilter" title="Фильтр по типу документа" aria-label="Фильтр по типу документа">
+            <option value="all">Все типы</option>
+            <option value="code">Кодексы</option>
+            <option value="law">Законы</option>
+            <option value="provision">Положения</option>
+            <option value="constitution">Конституция</option>
+            <option value="rules">Правила</option>
+          </select>
+          <select id="statusFilter" title="Фильтр по статусу" aria-label="Фильтр по статусу">
+            <option value="all">Все статусы</option>
+            <option value="current">Действует</option>
+            <option value="changed">Есть редакции</option>
+          </select>
+        </div>
       </div>
       <div id="list" class="list-scroll" tabindex="0"></div>
     </aside>
@@ -77,14 +100,7 @@
           </svg>
         </div>
         <h2 id="welcomeTitle">Поиск по законам San Andreas</h2>
-        <div class="chips" id="exampleChips">
-          <button data-q="обыск">обыск</button>
-          <button data-q="задержание">задержание</button>
-          <button data-q="статья 6.2">статья 6.2</button>
-          <button data-q="ордер">ордер</button>
-          <button data-q="применение оружия">применение оружия</button>
-          <button data-q="права задержанного">права задержанного</button>
-        </div>
+        <div class="chips" id="exampleChips"></div>
       </div>
 
       <div id="docView" class="doc-view" hidden>
@@ -97,14 +113,87 @@
             <button id="inLawBtn" class="ghost" title="Открыть эту статью в полном тексте закона" hidden>В законе</button>
             <button id="copyDocBtn" class="ghost" title="Скопировать текст документа">Копировать</button>
             <button id="forumBtn" class="ghost" title="Открыть тему на форуме">Форум ↗</button>
-            <button id="backBtn" class="ghost icon" title="Назад (Esc)">
+            <button id="backBtn" class="ghost icon" title="Назад (Esc)" aria-label="Назад к результатам">
               <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
             </button>
           </div>
         </div>
+        <div class="doc-findbar" id="docFindbar">
+          <input id="docFindInput" type="text" autocomplete="off" spellcheck="false" placeholder="Поиск внутри документа…" aria-label="Поиск внутри открытого документа">
+          <span id="docFindCount" class="doc-find-count" aria-live="polite"></span>
+          <button id="docFindPrev" class="ghost icon" title="Предыдущее совпадение" aria-label="Предыдущее совпадение">↑</button>
+          <button id="docFindNext" class="ghost icon" title="Следующее совпадение" aria-label="Следующее совпадение">↓</button>
+        </div>
         <div class="doc-scroll" id="docScroll">
           <article id="docBody" class="markdown"></article>
         </div>
+      </div>
+
+      <div id="calcView" class="doc-view tool-view" hidden>
+        <div class="doc-head">
+          <div class="doc-head-text">
+            <h1 id="calcTitle">Калькулятор наказания</h1>
+            <div class="doc-meta">Отмеченные статьи УК, ДК и АК → срок и штрафы по кодам, готовая строка для протокола</div>
+          </div>
+          <div class="doc-actions">
+            <button id="calcReset" class="ghost danger" title="Сбросить калькулятор: статьи, смягчающие и рецидив">Сброс</button>
+            <button id="calcCopy" class="ghost" title="Скопировать строку для протокола">Копировать строку</button>
+            <button id="calcBack" class="ghost icon" title="Назад (Esc)" aria-label="Назад из калькулятора">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="doc-scroll" id="calcScroll"><article id="calcBody" class="tool-body"></article></div>
+      </div>
+
+      <div id="timerView" class="doc-view tool-view" hidden>
+        <div class="doc-head">
+          <div class="doc-head-text">
+            <h1 id="timerTitle">Таймер задержания</h1>
+            <div class="doc-meta">Процессуальные сроки ПК: адвокат — 3/5 мин, прокурор и начальство — по 10 мин отдельными подтаймерами, задержание — 1 час</div>
+          </div>
+          <div class="doc-actions">
+            <button id="timerCheckDetain" class="ghost" title="Чек-лист законного задержания по шагам" aria-label="Чек-лист законного задержания">Чек-лист задержания</button>
+            <button id="timerCheckSearch" class="ghost" title="Чек-лист законного обыска по шагам" aria-label="Чек-лист законного обыска">Чек-лист обыска</button>
+            <button id="timerMiranda" class="ghost" title="Карточка прав задержанного (ПК 5.5)">Права Миранды</button>
+            <button id="timerBack" class="ghost icon" title="Назад (Esc)" aria-label="Назад из таймера">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="doc-scroll" id="timerScroll"><article id="timerBody" class="tool-body"></article></div>
+      </div>
+
+      <div id="checkView" class="doc-view tool-view" hidden>
+        <div class="doc-head">
+          <div class="doc-head-text">
+            <h1 id="checkTitle">Чек-лист</h1>
+            <div class="doc-meta" id="checkMeta"></div>
+          </div>
+          <div class="doc-actions">
+            <button id="checkReset" class="ghost" title="Сбросить отметки чек-листа и его подтаймеры">Сброс</button>
+            <button id="checkBack" class="ghost icon" title="Назад (Esc)" aria-label="Назад из чек-листа">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="doc-scroll" id="checkScroll"><article id="checkBody" class="tool-body"></article></div>
+      </div>
+
+      <div id="mirandaView" class="doc-view tool-view" hidden>
+        <div class="doc-head">
+          <div class="doc-head-text">
+            <h1 id="mirandaTitle">Права задержанного</h1>
+            <div class="doc-meta">ПК, статья 5.5 — карточка Миранды одним кликом</div>
+          </div>
+          <div class="doc-actions">
+            <button id="mirandaCopy" class="ghost" title="Скопировать текст прав">Копировать</button>
+            <button id="mirandaBack" class="ghost icon" title="Назад (Esc)" aria-label="Назад из карточки прав">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="doc-scroll" id="mirandaScroll"><article id="mirandaBody" class="tool-body"></article></div>
       </div>
 
       <div id="historyView" class="doc-view" hidden>
@@ -115,7 +204,7 @@
           </div>
           <div class="doc-actions">
             <button id="histGithub" class="ghost" title="Открыть на GitHub">GitHub ↗</button>
-            <button id="histBack" class="ghost icon" title="Назад к истории">
+            <button id="histBack" class="ghost icon" title="Назад к истории" aria-label="Назад к истории">
               <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
             </button>
           </div>
@@ -159,6 +248,16 @@
     <label class="check">
       <input id="pinCheck" type="checkbox">
       <span>Не скрывать при потере фокуса</span>
+    </label>
+    <label class="field">
+      <span>Роль (пресет)</span>
+      <select id="roleSelect" title="Роль меняет стартовые чипсы, закреплённые документы и вкладку по умолчанию" aria-label="Роль — пресет интерфейса">
+        <option value="">Без роли</option>
+        <option value="police">Полицейский</option>
+        <option value="lawyer">Адвокат</option>
+        <option value="judge">Судья</option>
+        <option value="prosecutor">Прокурор</option>
+      </select>
     </label>
     <div class="pop-section">
       <div class="pop-label">Стиль интерфейса</div>
@@ -209,7 +308,7 @@
       </div>
       <button id="authorDm" class="ghost small" title="Открыть профиль в Discord">Написать</button>
     </div>
-    <button class="donate-wide donate-btn" title="Поддержать автора">♥ Пожертвовать автору</button>
+    <button class="donate-wide donate-btn" title="Поддержать автора" aria-label="Пожертвовать автору">♥ Пожертвовать автору</button>
     <div class="donate-qr">
       <img src="../assets/donate-qr.png" alt="QR-код для пожертвования">
       <div>Наведите камеру телефона,<br>чтобы поддержать автора</div>

@@ -87,6 +87,9 @@ function buildDoc(m) {
     normTitle: law.normalize(a.title),
   }));
   const byStart = [...articles].sort((a, b) => a.start - b.start);
+  const postDates = [...String(m.markdown || '').matchAll(/\((\d{4}-\d{2}-\d{2}T[^)]+)\)/g)].map((x) => x[1]);
+  const publishedAt = postDates[0] || m.date || '';
+  const revisedAt = postDates.length ? postDates[postDates.length - 1] : m.date || '';
   return {
     id: m.id,
     kind: m.kind === 'rules' ? 'rules' : 'laws',
@@ -99,6 +102,11 @@ function buildDoc(m) {
     url: m.url,
     author: m.author,
     date: m.date,
+    publishedAt,
+    revisedAt,
+    changed: Boolean(publishedAt && revisedAt && revisedAt !== publishedAt),
+    status: 'current',
+    statusLabel: 'Действует',
     forum: m.forum,
     chars: m.chars,
     body,
@@ -107,6 +115,41 @@ function buildDoc(m) {
     normBody: normalize(body),
     articles,
     articlesByStart: byStart,
+  };
+}
+
+/* Единая таксономия документов: документ = правовой документ или правило;
+   правовой документ делится на конституцию, кодексы, законы и положения. */
+function docType(doc) {
+  if (!doc) return 'law';
+  if (doc.kind === 'rules') return 'rules';
+  if (doc.code === 'КС') return 'constitution';
+  if (doc.code === 'ПЛ' || /^положение/i.test(doc.title || '')) return 'provision';
+  if (doc.code && doc.code !== 'Закон') return 'code';
+  return 'law';
+}
+
+function docTypeLabel(doc) {
+  return {
+    rules: 'Правила',
+    constitution: 'Конституция',
+    code: doc.codeLabel || 'Кодекс',
+    provision: 'Положение',
+    law: 'Закон',
+  }[docType(doc)];
+}
+
+function countsInfo() {
+  const legal = docs.filter((d) => d.kind !== 'rules');
+  return {
+    documents: docs.length,
+    legal: legal.length,
+    rules: docs.length - legal.length,
+    constitution: legal.filter((d) => docType(d) === 'constitution').length,
+    codes: legal.filter((d) => docType(d) === 'code').length,
+    laws: legal.filter((d) => docType(d) === 'law').length,
+    provisions: legal.filter((d) => docType(d) === 'provision').length,
+    articles: docs.reduce((n, d) => n + (d.articles ? d.articles.length : 0), 0),
   };
 }
 
@@ -297,21 +340,28 @@ function snippetFromText(text, idx, before = 110, after = 220) {
   return (start > 0 ? '… ' : '') + cleanSnippet(text.slice(start, end)) + (end < text.length ? ' …' : '');
 }
 
+function firstMatchIndex(text, q) {
+  const low = law.normalize(text);
+  let idx = -1;
+  const consider = (i) => {
+    if (i >= 0 && (idx < 0 || i < idx)) idx = i;
+  };
+  for (const ph of (q && q.phrases) || []) consider(findPhraseIndex(low, ph));
+  for (const g of (q && q.tokens) || []) {
+    for (const v of g.variants || []) consider(low.indexOf(v));
+  }
+  if (q && q.phrase && q.re) {
+    q.re.lastIndex = 0;
+    const m = q.re.exec(low);
+    if (m) consider(m.index);
+  }
+  return idx;
+}
+
 function articleSnippet(art, q, artQ) {
   if (artQ) return clipText(art.punishment || art.text || art.title, 240);
   const text = art.text || '';
-  let idx = -1;
-  if (q.phrase) {
-    q.re.lastIndex = 0;
-    const m = q.re.exec(law.normalize(text));
-    if (m) idx = m.index;
-  } else {
-    const low = law.normalize(text);
-    for (const t of q.tokens) {
-      const i = low.indexOf(t);
-      if (i >= 0 && (idx < 0 || i < idx)) idx = i;
-    }
-  }
+  const idx = firstMatchIndex(text, q);
   if (idx < 0) return clipText(art.punishment || text, 240);
   return snippetFromText(text, idx, 35, 210);
 }
@@ -320,6 +370,7 @@ function articleResult(doc, art, score, q, artQ) {
   return {
     kind: 'article',
     docKind: doc.kind,
+    docType: docType(doc),
     section: doc.section,
     docId: doc.id,
     docTitle: doc.title,
@@ -361,28 +412,159 @@ function normalizeArticleSeparators(s) {
   return String(s || '').replace(/(\d)\s*[/,]\s*(\d)/g, '$1.$2');
 }
 
-function buildSearchQuery(query) {
-  const raw = normalizeArticleSeparators(normalize(query)).trim();
-  const tokens = raw.match(/[\p{L}\p{N}]+/gu) || [];
-  if (!tokens.length) return null;
-  const phrase = /\d+[.,]\d+/.test(raw) || /статья\s*\d/.test(raw);
-  if (phrase) {
-    const re = new RegExp(tokens.map(escapeRe).join('[\\s.,:()\\-–—]{0,3}'), 'gu');
-    return { tokens, phrase: true, re };
-  }
-  return { tokens, phrase: false, re: null };
+const TYPE_ALIASES = {
+  кодекс: 'code', кодексы: 'code', code: 'code', codes: 'code',
+  закон: 'law', законы: 'law', law: 'law', laws: 'law',
+  положение: 'provision', положения: 'provision', provision: 'provision', provisions: 'provision',
+  конституция: 'constitution', конституции: 'constitution', constitution: 'constitution',
+  правила: 'rules', правило: 'rules', rules: 'rules', rule: 'rules',
+};
+const STATUS_ALIASES = {
+  действует: 'current', действующие: 'current', current: 'current',
+  изменён: 'changed', изменен: 'changed', изменённые: 'changed', changed: 'changed',
+  утратил: 'repealed', утратила: 'repealed', repealed: 'repealed',
+};
+
+function collapseWs(s) {
+  return String(s || '').replace(/\s+/g, ' ').trim();
 }
 
-function search(query, limit = 40, kindFilter) {
+function findPhraseIndex(text, phrase) {
+  const p = collapseWs(phrase);
+  if (!p) return -1;
+  const re = new RegExp(p.split(' ').map(escapeRe).join('\\s+'));
+  const m = re.exec(String(text || ''));
+  return m ? m.index : -1;
+}
+
+function buildSearchQuery(query) {
+  let raw = normalizeArticleSeparators(normalize(query)).trim();
+  if (!raw) return null;
+
+  let type = null;
+  let status = null;
+  raw = raw.replace(/\b(?:type|тип|kind)\s*:\s*([a-zа-яё]+)/g, (_m, v) => {
+    type = TYPE_ALIASES[v] || type;
+    return ' ';
+  });
+  raw = raw.replace(/\b(?:status|статус)\s*:\s*([a-zа-яё]+)/g, (_m, v) => {
+    status = STATUS_ALIASES[v] || status;
+    return ' ';
+  });
+
+  const pieces = [];
+  const partRe = /(-)?"([^"]+)"|(-)?([^\s"]+)/g;
+  let pm;
+  while ((pm = partRe.exec(raw))) {
+    if (pm[2] !== undefined) {
+      const phrase = collapseWs(pm[2]);
+      if (phrase) pieces.push({ phrase, minus: Boolean(pm[1]) });
+    } else if (pm[4] && pm[4] !== '-') {
+      pieces.push({ word: pm[4], minus: Boolean(pm[3]) });
+    }
+  }
+  if (!pieces.length && !type && !status) return null;
+
+  const tokens = [];
+  const phrases = [];
+  const excludeGroups = [];
+  const excludePhrases = [];
+  let sanctionsOnly = false;
+  const positiveWords = [];
+
+  for (const piece of pieces) {
+    if (piece.phrase) {
+      (piece.minus ? excludePhrases : phrases).push(piece.phrase);
+      if (!piece.minus) positiveWords.push(piece.phrase);
+      continue;
+    }
+    const words = piece.word.match(/[\p{L}\p{N}]+/gu) || [];
+    for (const w of words) {
+      if (!piece.minus && (w === 'санкция' || w === 'санкции' || w === 'санкцию')) {
+        sanctionsOnly = true;
+        continue;
+      }
+      if (piece.minus) {
+        excludeGroups.push({ raw: w, variants: law.tokenVariants(w) });
+        continue;
+      }
+      positiveWords.push(w);
+      if (/^\d+$/.test(w)) continue;
+      tokens.push({ raw: w, variants: law.tokenVariants(w) });
+    }
+  }
+
+  /* Опечатки — только для обычных слов без синонимов/стемминга. */
+  let fuzzy = null;
+  for (const g of tokens) {
+    if (g.variants.length !== 1 || g.raw.length < 4) continue;
+    const to = fuzzyCorrect(g.raw);
+    if (to && to !== g.raw) {
+      if (!fuzzy) fuzzy = {};
+      fuzzy[g.raw] = to;
+      g.raw = to;
+      g.variants = law.tokenVariants(to);
+    }
+  }
+
+  const positiveText = positiveWords.join(' ');
+  const phrase = /\d+[.,]\d+/.test(positiveText) || /статья\s*\d/.test(positiveText);
+  const allTokens = positiveText.match(/[\p{L}\p{N}]+/gu) || [];
+  const re = phrase && allTokens.length
+    ? new RegExp(allTokens.map(escapeRe).join('[\\s.,:()\\-–—]{0,3}'), 'gu')
+    : null;
+
+  const highlightTokens = [...new Set(tokens.flatMap((g) => g.variants))];
+  const highlightPhrases = [...phrases];
+  const dotted = positiveText.match(/\d+(?:\.\d+)+/);
+  if (dotted && !highlightPhrases.includes(dotted[0])) highlightPhrases.push(dotted[0]);
+
+  return {
+    tokens,
+    phrases,
+    excludeGroups,
+    excludePhrases,
+    type,
+    status,
+    sanctionsOnly,
+    phrase,
+    re,
+    fuzzy,
+    highlight: { tokens: highlightTokens, phrases: highlightPhrases },
+  };
+}
+
+function countVariant(title, text, variants) {
+  let bestTitle = 0;
+  let bestText = 0;
+  for (const v of variants || []) {
+    bestTitle = Math.max(bestTitle, countStarts(title, v));
+    bestText = Math.max(bestText, countStarts(text, v));
+  }
+  return { title: bestTitle, text: bestText };
+}
+
+function buildSearchQuery2(query, opts) {
+  const q = buildSearchQuery(query);
+  if (!q) return null;
+  const o = opts || {};
+  if (!q.type && o.type && o.type !== 'all') q.type = o.type;
+  if (!q.status && o.status && o.status !== 'all') q.status = o.status;
+  return q;
+}
+
+function search(query, limit = 40, kindFilter, opts) {
   const raw = String(query || '');
-  const q = buildSearchQuery(raw);
-  if (!q) return { query: raw, total: 0, results: [] };
-  const pool =
-    kindFilter === 'rules'
-      ? docs.filter((d) => d.kind === 'rules')
-      : kindFilter === 'laws'
-        ? docs.filter((d) => d.kind !== 'rules')
-        : docs;
+  const q = buildSearchQuery2(raw, opts);
+  if (!q) return { query: raw, total: 0, results: [], highlight: { tokens: [], phrases: [] } };
+
+  let pool = docs;
+  if (q.type && q.type !== 'all') pool = pool.filter((d) => docType(d) === q.type);
+  else if (kindFilter === 'rules') pool = pool.filter((d) => d.kind === 'rules');
+  else if (kindFilter === 'laws') pool = pool.filter((d) => d.kind !== 'rules');
+  if (q.status === 'current') pool = pool.filter((d) => d.status === 'current');
+  else if (q.status === 'changed') pool = pool.filter((d) => d.changed);
+  else if (q.status === 'repealed') pool = [];
 
   let artQ = law.parseArticleQuery(raw);
   if (artQ && artQ.code) {
@@ -408,89 +590,111 @@ function search(query, limit = 40, kindFilter) {
     }
     if (found.length) {
       found.sort((a, b) => b.score - a.score || a.codeOrder - b.codeOrder || numericCompare(a.num, b.num));
-      return { query: raw, total: found.length, results: found.slice(0, limit), articleQuery: artQ.num };
+      return {
+        query: raw,
+        total: found.length,
+        results: found.slice(0, limit),
+        articleQuery: artQ.num,
+        fuzzy: q.fuzzy || null,
+        filters: { type: q.type || null, status: q.status || null },
+        highlight: q.highlight,
+      };
     }
     // Если такой статьи нет — обычный текстовый поиск ниже.
   }
 
-  // Опечатки: токен, которого нет в словаре загруженных текстов, заменяем
-  // ближайшим по правкам словом (исходный токен всё равно нигде не встретится).
-  let fuzzy = null;
-  if (!q.phrase) {
-    q.tokens = q.tokens.map((t) => {
-      const to = fuzzyCorrect(t);
-      if (to && to !== t) {
-        if (!fuzzy) fuzzy = {};
-        fuzzy[t] = to;
-        return to;
-      }
-      return t;
-    });
-  }
+  const fuzzy = q.fuzzy || null;
+  const isExcluded = (title, text) => {
+    for (const g of q.excludeGroups) {
+      const m = countVariant(title, text, g.variants);
+      if (m.title || m.text) return true;
+    }
+    const ct = collapseWs(title);
+    const cx = collapseWs(text);
+    for (const ph of q.excludePhrases) {
+      if (ct.includes(ph) || cx.includes(ph)) return true;
+    }
+    return false;
+  };
 
   const results = [];
   for (const doc of pool) {
     let docArticleHit = false;
     for (const art of doc.articles) {
+      if (q.sanctionsOnly && !(art.punishment || art.fine || art.stars || art.punitive)) continue;
+      if (isExcluded(art.normTitle, art.normText)) continue;
       let score = 0;
-      if (q.phrase) {
+      let ok = true;
+      for (const ph of q.phrases) {
+        const inTitle = collapseWs(art.normTitle).includes(ph);
+        const inText = collapseWs(art.normText).includes(ph);
+        if (!inTitle && !inText) {
+          ok = false;
+          break;
+        }
+        score += (inTitle ? 120 : 0) + (inText ? 30 : 0);
+      }
+      if (!ok) continue;
+      if (q.phrase && q.re) {
         q.re.lastIndex = 0;
         const titleHit = q.re.test(art.normTitle);
         q.re.lastIndex = 0;
         const textHit = q.re.test(art.normText);
         if (!titleHit && !textHit) continue;
-        score = (titleHit ? 120 : 0) + (textHit ? 30 : 0);
-      } else {
-        let ok = true;
-        for (const t of q.tokens) {
-          const inTitle = countStarts(art.normTitle, t);
-          const inText = countStarts(art.normText, t);
-          if (!inTitle && !inText) {
-            ok = false;
-            break;
-          }
-          score += inTitle * 34 + Math.min(inText, 10);
-        }
-        if (!ok) continue;
+        score += (titleHit ? 120 : 0) + (textHit ? 30 : 0);
       }
+      for (const g of q.tokens) {
+        const m = countVariant(art.normTitle, art.normText, g.variants);
+        if (!m.title && !m.text) {
+          ok = false;
+          break;
+        }
+        score += m.title * 34 + Math.min(m.text, 10);
+      }
+      if (!ok) continue;
       if (art.punitive) score += 4;
       if (art.stars) score += art.stars * 2;
-      if (art.chapter && q.tokens.some((t) => law.normalize(art.chapter).includes(t))) score += 3;
+      if (art.chapter && q.tokens.some((g) => g.variants.some((v) => law.normalize(art.chapter).includes(v)))) score += 3;
       foundPush(results, articleResult(doc, art, score, q, null));
       docArticleHit = true;
     }
 
     if (!docArticleHit) {
       // Текст во вступлении/шапке документа, не попавший ни в одну статью.
+      if (isExcluded(doc.normTitle, doc.normBody)) continue;
       let score = 0;
       let ok = true;
-      if (q.phrase) {
+      for (const ph of q.phrases) {
+        const inTitle = collapseWs(doc.normTitle).includes(ph);
+        const inBody = collapseWs(doc.normBody).includes(ph);
+        if (!inTitle && !inBody) {
+          ok = false;
+          break;
+        }
+        score += (inTitle ? 120 : 0) + (inBody ? 10 : 0);
+      }
+      if (ok && q.phrase && q.re) {
         q.re.lastIndex = 0;
         if (!q.re.test(doc.normBody)) ok = false;
-        else score = 10;
-      } else {
-        for (const t of q.tokens) {
-          const n = countStarts(doc.normBody, t);
-          if (!n) {
+        else score += 10;
+      }
+      if (ok) {
+        for (const g of q.tokens) {
+          const m = countVariant(doc.normTitle, doc.normBody, g.variants);
+          if (!m.title && !m.text) {
             ok = false;
             break;
           }
-          score += Math.min(n, 20);
+          score += m.title * 34 + Math.min(m.text, 20);
         }
       }
-      if (ok) {
-        const off = q.phrase ? (() => { q.re.lastIndex = 0; const m = q.re.exec(doc.normBody); return m ? m.index : 0; })() : (() => {
-          const low = doc.normBody;
-          let i = -1;
-          for (const t of q.tokens) {
-            const p = low.indexOf(t);
-            if (p >= 0 && (i < 0 || p < i)) i = p;
-          }
-          return i < 0 ? 0 : i;
-        })();
+      if (ok && (q.tokens.length || q.phrases.length || q.phrase)) {
+        const foundIdx = firstMatchIndex(doc.body, q);
+        const off = foundIdx >= 0 ? foundIdx : 0;
         results.push({
           kind: 'doc',
           docKind: doc.kind,
+          docType: docType(doc),
           section: doc.section,
           docId: doc.id,
           docTitle: doc.title,
@@ -511,7 +715,15 @@ function search(query, limit = 40, kindFilter) {
   }
 
   results.sort((a, b) => b.score - a.score || a.codeOrder - b.codeOrder || numericCompare(a.num, b.num));
-  return { query: raw, total: results.length, results: results.slice(0, limit), articleQuery: artQ ? artQ.num : null, fuzzy };
+  return {
+    query: raw,
+    total: results.length,
+    results: results.slice(0, limit),
+    articleQuery: artQ ? artQ.num : null,
+    fuzzy,
+    filters: { type: q.type || null, status: q.status || null },
+    highlight: q.highlight,
+  };
 }
 
 function foundPush(arr, item) {
@@ -771,15 +983,18 @@ function publicSettings() {
     opacity: settings.opacity,
     theme: settings.theme,
     checkUpdates: settings.checkUpdates !== false,
+    role: settings.role || '',
   };
 }
 
 function docsInfo() {
   const dates = docs.map((d) => d.date).filter(Boolean).sort();
+  const counts = countsInfo();
   return {
     count: docs.length,
-    lawsCount: docs.filter((d) => d.kind !== 'rules').length,
-    rulesCount: docs.filter((d) => d.kind === 'rules').length,
+    counts,
+    lawsCount: counts.legal,
+    rulesCount: counts.rules,
     updated: dates.length ? dates[dates.length - 1].slice(0, 10) : '',
     version: dataVersion,
     source: dataSource,
@@ -790,13 +1005,35 @@ function docsInfo() {
 
 function setupIpc() {
   ipcMain.handle('state:get', () => ({
-    docs: docs.map((d) => ({ id: d.id, kind: d.kind, section: d.section, title: d.title, file: d.file, code: d.code, url: d.url, author: d.author, date: d.date, forum: d.forum })),
+    docs: docs.map((d) => ({
+      id: d.id,
+      kind: d.kind,
+      docType: docType(d),
+      section: d.section,
+      title: d.title,
+      file: d.file,
+      code: d.code,
+      codeLabel: d.codeLabel,
+      url: d.url,
+      author: d.author,
+      date: d.date,
+      publishedAt: d.publishedAt,
+      revisedAt: d.revisedAt,
+      status: d.status,
+      statusLabel: d.statusLabel,
+      forum: d.forum,
+    })),
     settings: publicSettings(),
     info: docsInfo(),
   }));
 
   ipcMain.handle('search', (_e, query, opts) =>
-    search(String(query || ''), Math.min(60, Math.max(1, (opts && opts.limit) || 40)), opts && opts.kind)
+    search(
+      String(query || ''),
+      Math.min(60, Math.max(1, (opts && opts.limit) || 40)),
+      opts && opts.kind,
+      opts || {}
+    )
   );
 
   ipcMain.handle('doc:get', async (_e, id) => {
@@ -819,7 +1056,28 @@ function setupIpc() {
       html: marked.parse(a.bodyMd || a.content || '', { gfm: true, breaks: false }),
     }));
     const introHtml = d.intro ? marked.parse(d.intro, { gfm: true, breaks: false }) : '';
-    return { id: d.id, kind: d.kind, section: d.section, title: d.title, code: d.code, url: d.url, author: d.author, date: d.date, html, introHtml, articles };
+    return {
+      id: d.id,
+      kind: d.kind,
+      docType: docType(d),
+      section: d.section,
+      title: d.title,
+      code: d.code,
+      codeLabel: d.codeLabel,
+      url: d.url,
+      author: d.author,
+      date: d.date,
+      publishedAt: d.publishedAt,
+      revisedAt: d.revisedAt,
+      changed: d.changed,
+      status: d.status,
+      statusLabel: d.statusLabel,
+      forum: d.forum,
+      markdown: d.body,
+      html,
+      introHtml,
+      articles,
+    };
   });
 
   ipcMain.handle('article:get', (_e, id, num) => {
@@ -829,7 +1087,26 @@ function setupIpc() {
     if (!a) return null;
     const html = marked.parse(a.bodyMd || a.content || '', { gfm: true, breaks: false });
     return {
-      doc: { id: d.id, kind: d.kind, section: d.section, title: d.title, code: d.code, codeLabel: d.codeLabel, url: d.url, author: d.author, date: d.date },
+      doc: {
+        id: d.id,
+        kind: d.kind,
+        docType: docType(d),
+        section: d.section,
+        title: d.title,
+        code: d.code,
+        codeLabel: d.codeLabel,
+        url: d.url,
+        author: d.author,
+        date: d.date,
+        publishedAt: d.publishedAt,
+        revisedAt: d.revisedAt,
+        changed: d.changed,
+        status: d.status,
+        statusLabel: d.statusLabel,
+        forum: d.forum,
+        articlesCount: d.articles.length,
+      },
+      markdown: a.bodyMd || a.content || '',
       article: {
         num: a.num,
         title: a.title,
@@ -920,6 +1197,9 @@ function setupIpc() {
       settings.theme = patch.theme;
     }
     if (typeof patch.checkUpdates === 'boolean') settings.checkUpdates = patch.checkUpdates;
+    if (typeof patch.role === 'string' && ['', 'police', 'lawyer', 'judge', 'prosecutor'].includes(patch.role)) {
+      settings.role = patch.role;
+    }
     saveSettings();
     updateTray();
     return { settings: publicSettings(), hotkeyError };

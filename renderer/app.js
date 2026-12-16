@@ -36,7 +36,7 @@ const AUTHOR_FALLBACK = { name: 'Slayez', username: 'slayez_ru', avatar: 'assets
 
 let DOCS = [];
 let INFO = { count: 0, updated: '' };
-let SETTINGS = { hotkey: 'Alt+Q', pinOnBlur: false, opacity: 0.96, theme: 'nova', checkUpdates: true };
+let SETTINGS = { hotkey: 'Alt+Q', pinOnBlur: false, opacity: 0.96, theme: 'nova', checkUpdates: true, role: '' };
 let appUpdateInfo = null;
 let appUpdateBusy = false;
 let results = [];
@@ -47,6 +47,11 @@ let searchSeq = 0;
 let debounce = null;
 let toastTimer = null;
 let mode = 'laws';
+let typeFilter = 'all';
+let statusFilter = 'all';
+let searchHighlight = null;
+let docFindMarks = [];
+let docFindIndex = 0;
 let commits = [];
 let histActive = -1;
 let histSelected = null;
@@ -128,9 +133,28 @@ function toast(text) {
 }
 
 function infoCounts() {
-  const laws = INFO.lawsCount != null ? INFO.lawsCount : DOCS.filter((d) => d.kind !== 'rules').length;
+  if (INFO.counts) return INFO.counts;
+  const legal = INFO.lawsCount != null ? INFO.lawsCount : DOCS.filter((d) => d.kind !== 'rules').length;
   const rules = INFO.rulesCount != null ? INFO.rulesCount : DOCS.filter((d) => d.kind === 'rules').length;
-  return { laws, rules };
+  return {
+    documents: INFO.count || DOCS.length,
+    legal,
+    rules,
+    constitution: DOCS.filter((d) => d.docType === 'constitution').length,
+    codes: DOCS.filter((d) => d.docType === 'code').length,
+    laws: DOCS.filter((d) => d.docType === 'law').length,
+    provisions: DOCS.filter((d) => d.docType === 'provision').length,
+    articles: null,
+  };
+}
+
+function countsText() {
+  const c = infoCounts();
+  return `${c.documents} документов · ${c.legal} правовых · ${c.rules} правил`;
+}
+
+function setPinPressed(v) {
+  if (pinBtn) pinBtn.setAttribute('aria-pressed', String(!!v));
 }
 
 function fmtShortDate(v) {
@@ -145,8 +169,7 @@ function fmtShortDate(v) {
 
 function setStatus() {
   const parts = [];
-  const c = infoCounts();
-  parts.push(c.rules ? `${c.laws} законов · ${c.rules} правил` : `${INFO.count} документов`);
+  parts.push(countsText());
   if (INFO.updated) parts.push(fmtShortDate(INFO.updated));
   parts.push(INFO.source === 'github' ? 'база с GitHub' : 'поиск офлайн');
   statusEl.textContent = parts.join(' · ');
@@ -167,7 +190,7 @@ function setVersionLine() {
   const el = $('versionLine');
   if (!el) return;
   const src = INFO.source === 'github' ? 'с GitHub' : 'встроенная';
-  el.textContent = `База ${src}${INFO.version ? ` · ${fmtVersion(INFO.version)}` : ''}`;
+  el.textContent = `База ${src} · ${infoCounts().documents} документов${INFO.version ? ` · ${fmtVersion(INFO.version)}` : ''}`;
 }
 
 function setAuthor(a) {
@@ -198,6 +221,117 @@ async function loadAuthor() {
     setAuthor(author);
     localStorage.setItem('nova.author', JSON.stringify(author));
   } catch {}
+}
+
+const QUERY_HISTORY_KEY = 'nova.queryHistory.v1';
+const DEFAULT_CHIPS = ['обыск', 'задержание', 'статья 6.2', 'ордер', 'применение оружия', 'права задержанного'];
+
+/* Пресеты ролей: стартовые чипсы, закреплённые документы (код или часть названия), вкладка по умолчанию. */
+const ROLE_PRESETS = {
+  police: {
+    label: 'Полицейский',
+    tab: 'laws',
+    chips: ['задержание', 'обыск', 'права задержанного', 'применение оружия', 'рейд', 'ордер'],
+    pinned: ['ПК', 'УК', 'АК'],
+  },
+  lawyer: {
+    label: 'Адвокат',
+    tab: 'laws',
+    chips: ['права задержанного', 'ходатайство', 'обжалование', 'конфиденциальная беседа', 'адвокат'],
+    pinned: ['ПК', 'Конституция', 'Об адвокатской деятельности'],
+  },
+  judge: {
+    label: 'Судья',
+    tab: 'laws',
+    chips: ['обжалование', 'ходатайство', 'постановление', 'рассмотрение дела', 'приговор'],
+    pinned: ['СК', 'КС', 'ПК'],
+  },
+  prosecutor: {
+    label: 'Прокурор',
+    tab: 'laws',
+    chips: ['ордер', 'надзор', 'рейд', 'постановление', 'обвинение'],
+    pinned: ['ПК', 'УК', 'СК'],
+  },
+};
+
+function rolePreset() {
+  const r = SETTINGS && SETTINGS.role;
+  return r && ROLE_PRESETS[r] ? ROLE_PRESETS[r] : null;
+}
+
+function findDocByPin(pin) {
+  return (
+    DOCS.find((d) => d.code === pin) ||
+    DOCS.find((d) => (d.title || '').toLowerCase().includes(String(pin).toLowerCase()))
+  );
+}
+
+function pinnedDocs() {
+  const preset = rolePreset();
+  if (!preset) return [];
+  const out = [];
+  const seen = new Set();
+  for (const pin of preset.pinned) {
+    const d = findDocByPin(pin);
+    if (d && !seen.has(d.id)) {
+      seen.add(d.id);
+      out.push(d);
+    }
+  }
+  return out;
+}
+
+function applyRole(role, goTab) {
+  SETTINGS.role = role || '';
+  const sel = $('roleSelect');
+  if (sel) sel.value = SETTINGS.role;
+  renderWelcomeChips();
+  const preset = rolePreset();
+  if (goTab && preset && preset.tab) setTab(preset.tab);
+  else if (!panelOpen() && docView.hidden && !query.trim() && mode !== 'history' && mode !== 'wiki') renderBrowse();
+}
+
+function loadQueryHistory() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(QUERY_HISTORY_KEY) || '{}');
+    return raw && typeof raw === 'object' ? raw : {};
+  } catch {
+    return {};
+  }
+}
+
+function recordQuery(q) {
+  const t = String(q || '').trim().toLowerCase();
+  if (t.length < 2) return;
+  try {
+    const hist = loadQueryHistory();
+    hist[t] = (hist[t] || 0) + 1;
+    const entries = Object.entries(hist).sort((a, b) => b[1] - a[1]).slice(0, 40);
+    localStorage.setItem(QUERY_HISTORY_KEY, JSON.stringify(Object.fromEntries(entries)));
+  } catch {}
+  renderWelcomeChips();
+}
+
+function renderWelcomeChips() {
+  const box = $('exampleChips');
+  if (!box) return;
+  const recent = Object.entries(loadQueryHistory())
+    .sort((a, b) => b[1] - a[1])
+    .map(([q]) => q)
+    .filter((q) => q.length >= 2);
+  const preset = rolePreset();
+  const roleChips = preset ? preset.chips : [];
+  const chips = [...roleChips, ...recent, ...DEFAULT_CHIPS]
+    .filter((q, i, arr) => arr.indexOf(q) === i)
+    .slice(0, 8);
+  box.innerHTML = '';
+  for (const q of chips) {
+    const b = document.createElement('button');
+    b.dataset.q = q;
+    b.textContent = q;
+    b.title = `Искать: ${q}`;
+    box.appendChild(b);
+  }
 }
 
 function setHotkeyLabels() {
@@ -239,6 +373,7 @@ function ensureLawsTab() {
   historyView.hidden = true;
   wikiView.hidden = true;
   docView.hidden = true;
+  hidePanels();
   applyTabUi();
 }
 
@@ -246,6 +381,7 @@ function setTab(tab) {
   mode = tab;
   historyView.hidden = true;
   docView.hidden = true;
+  hidePanels();
   currentDoc = null;
   histSelected = null;
   applyTabUi();
@@ -661,7 +797,7 @@ async function updateLaws() {
     if (query.trim() && mode !== 'history') doSearch(query);
     else if (mode !== 'history') renderBrowse();
     historyLoaded = false;
-    toast(`Законка обновлена: ${INFO.count} документов`);
+    toast(`Законка обновлена: ${countsText()}`);
   } catch (e) {
     toast('Не удалось обновить: ' + updateErrorText(e.message || e));
   } finally {
@@ -681,13 +817,52 @@ const RULE_SECTIONS = [
   'Правила проекта',
 ];
 
+function docIco(d, isRules) {
+  if (isRules) return { text: d.code || 'ПРВ', cls: 'rules', label: d.codeLabel || d.section || 'Правила' };
+  if (d.docType === 'provision' || d.code === 'ПЛ') return { text: 'ПЛ', cls: 'пл', label: 'Положение' };
+  if (d.docType === 'constitution' || d.code === 'КС') return { text: 'КС', cls: 'кс', label: 'Конституция' };
+  if (d.docType === 'code' || (d.code && d.code !== 'Закон')) {
+    return { text: d.code || 'К', cls: String(d.code || 'закон').toLowerCase(), label: d.codeLabel || 'Кодекс' };
+  }
+  return { text: '§', cls: 'закон', label: 'Закон' };
+}
+
 function renderBrowse() {
   const isRules = mode === 'rules';
-  const pool = DOCS.filter((d) => (isRules ? d.kind === 'rules' : d.kind !== 'rules'));
-  listCount.textContent = pool.length + ' док.';
+  let pool = DOCS.filter((d) => (isRules ? d.kind === 'rules' : d.kind !== 'rules'));
+  if (typeFilter && typeFilter !== 'all') pool = pool.filter((d) => d.docType === typeFilter);
+  if (statusFilter === 'changed') pool = pool.filter((d) => d.revisedAt && d.publishedAt && d.revisedAt !== d.publishedAt);
+  else if (statusFilter === 'current') pool = pool.filter((d) => !d.status || d.status === 'current');
+  listCount.textContent = isRules ? `${pool.length} правил` : `${pool.length} правовых документов`;
   results = [];
   active = 0;
   listEl.innerHTML = '';
+
+  /* Закреплённые документы роли — сверху, без дублей в группах ниже. */
+  let pinnedIds = new Set();
+  if (!isRules && typeFilter === 'all' && statusFilter === 'all') {
+    const pinned = pinnedDocs().filter((d) => pool.some((p) => p.id === d.id));
+    if (pinned.length) {
+      pinnedIds = new Set(pinned.map((d) => d.id));
+      const head = document.createElement('div');
+      head.className = 'section-label pinned-label';
+      head.textContent = `Закреплено · ${rolePreset().label}`;
+      listEl.appendChild(head);
+      for (const d of pinned) {
+        const row = document.createElement('div');
+        row.className = 'doc-row pinned-row';
+        row.dataset.id = d.id;
+        const ico = docIco(d, false);
+        row.innerHTML = `
+          <div class="doc-ico code-badge code-${escHtml(ico.cls)}" title="${escHtml(ico.label)}">${escHtml(ico.text)}</div>
+          <div class="doc-name">${escHtml(d.title)}</div>
+          <div class="doc-kind">★</div>`;
+        row.addEventListener('click', () => openDoc(d.id, null));
+        listEl.appendChild(row);
+      }
+      pool = pool.filter((d) => !pinnedIds.has(d.id));
+    }
+  }
 
   const groups = isRules
     ? RULE_SECTIONS.map((s) => [s, s]).concat([['', 'Прочее']])
@@ -711,8 +886,9 @@ function renderBrowse() {
       const row = document.createElement('div');
       row.className = 'doc-row';
       row.dataset.id = d.id;
+      const ico = docIco(d, isRules);
       row.innerHTML = `
-        <div class="doc-ico">${isRules ? 'П' : kindOf(d.title) === 'Кодекс' ? 'К' : kindOf(d.title) === 'Конституция' ? '§' : 'З'}</div>
+        <div class="doc-ico code-badge code-${escHtml(ico.cls)}" title="${escHtml(ico.label)}">${escHtml(ico.text)}</div>
         <div class="doc-name">${escHtml(d.title)}</div>
         <div class="doc-kind">${escHtml(isRules ? d.section || 'Правила' : kindOf(d.title))}</div>`;
       row.addEventListener('click', () => openDoc(d.id, null));
@@ -735,9 +911,10 @@ function doSearch(q) {
     renderBrowse();
     return;
   }
-  api.search(q, { kind: mode === 'rules' ? 'rules' : 'laws' }).then((res) => {
+  api.search(q, { kind: 'all', type: typeFilter, status: statusFilter, limit: 60 }).then((res) => {
     if (seq !== searchSeq) return;
     results = res.results || [];
+    searchHighlight = res.highlight || { tokens: queryTokens(q), phrases: [] };
     active = 0;
     renderResults(res);
   });
@@ -766,10 +943,12 @@ function penChips(r) {
 
 function docBadge(docLike) {
   const code = String((docLike && docLike.code) || '');
+  const label = String((docLike && docLike.codeLabel) || '');
   if (docLike && (docLike.kind === 'rules' || docLike.docKind === 'rules')) {
-    return { text: code || 'ПРВ', cls: 'rules' };
+    return { text: code || 'ПРВ', cls: 'rules', label: label || docLike.section || 'Правила' };
   }
-  return { text: code || 'Закон', cls: (code || 'Закон').toLowerCase() };
+  if (docLike && docLike.docType === 'provision') return { text: code || 'ПЛ', cls: 'пл', label: label || 'Положение' };
+  return { text: code || 'Закон', cls: (code || 'Закон').toLowerCase(), label: label || (code === 'КС' ? 'Конституция' : 'Закон') };
 }
 
 function lawArticleCard(doc, a) {
@@ -787,9 +966,10 @@ function lawArticleCard(doc, a) {
   }
   return `<section class="law-article" data-num="${escHtml(num)}">
     <div class="law-art-top">
-      <span class="code-badge code-${escHtml(badge.cls)}">${escHtml(badge.text)}</span>
+      <span class="code-badge code-${escHtml(badge.cls)}" title="${escHtml(badge.label || badge.text)}">${escHtml(badge.text)}</span>
       <span class="art-num">ст. ${escHtml(num)}</span>
       ${a.stars ? `<span class="res-stars">${escHtml(starsText(a.stars))}</span>` : ''}
+      ${['УК', 'ДК', 'АК'].includes(doc.code) ? `<button class="calc-add" data-calc-key="${escHtml(doc.id + '#' + num)}" data-calc-doc="${escHtml(doc.id)}" data-calc-num="${escHtml(num)}" type="button" title="Отметить ст. ${escHtml(num)} ${escHtml(doc.code)} в калькуляторе наказания" aria-label="Отметить ст. ${escHtml(num)} ${escHtml(doc.code)} в калькуляторе">${inCalc(doc.id, num) ? '✓' : '+'}</button>` : ''}
     </div>
     <h3 class="law-art-title">${escHtml(title)}</h3>
     ${penChips(a)}
@@ -825,7 +1005,31 @@ function renderResults(res) {
     return;
   }
 
+  const groupOf = (r) => {
+    if (r.kind === 'article') return r.docKind === 'rules' ? 'Статьи · Правила' : 'Статьи · Законы';
+    if (r.kind === 'doc') return r.docKind === 'rules' ? 'Правила' : 'Законы';
+    return 'Результаты';
+  };
+  const groupOrder = { 'Статьи · Законы': 0, 'Статьи · Правила': 1, 'Законы': 2, 'Правила': 3, 'Результаты': 4 };
+  results.sort(
+    (a, b) =>
+      (groupOrder[groupOf(a)] ?? 9) - (groupOrder[groupOf(b)] ?? 9) ||
+      (b.score || 0) - (a.score || 0) ||
+      (a.codeOrder || 0) - (b.codeOrder || 0) ||
+      String(a.num || '').localeCompare(String(b.num || ''), undefined, { numeric: true })
+  );
+  let lastGroup = '';
+  const hl = res.highlight || searchHighlight || { tokens: queryTokens(query), phrases: [] };
+
   results.forEach((r, i) => {
+    const group = groupOf(r);
+    if (group !== lastGroup) {
+      lastGroup = group;
+      const head = document.createElement('div');
+      head.className = 'result-group';
+      head.textContent = group;
+      listEl.appendChild(head);
+    }
     const card = document.createElement('div');
     card.className = 'card';
     card.dataset.i = String(i);
@@ -841,9 +1045,10 @@ function renderResults(res) {
     const badge = docBadge(r);
     card.innerHTML = `
       <div class="res-top">
-        <span class="code-badge code-${escHtml(badge.cls)}">${escHtml(badge.text)}</span>
+        <span class="code-badge code-${escHtml(badge.cls)}" title="${escHtml(badge.label || badge.text)}">${escHtml(badge.text)}</span>
         ${artBit}
         ${starBit}
+        ${r.kind === 'article' && ['УК', 'ДК', 'АК'].includes(r.code) && r.num ? `<button class="calc-add${inCalc(r.docId, r.num) ? ' in' : ''}" data-calc-key="${escHtml(r.docId + '#' + r.num)}" type="button" title="Отметить ст. ${escHtml(r.num)} ${escHtml(r.code)} в калькуляторе наказания" aria-label="Отметить ст. ${escHtml(r.num)} ${escHtml(r.code)} в калькуляторе">${inCalc(r.docId, r.num) ? '✓' : '+'}</button>` : ''}
       </div>
       <div class="res-title">${escHtml(r.title)}</div>
       ${penChips(r)}
@@ -852,6 +1057,17 @@ function renderResults(res) {
         <span>${escHtml(r.docKind === 'rules' && r.section ? r.section : r.docTitle)}</span>
         ${r.chapter ? `<span class="res-chapter">${escHtml(r.chapter)}</span>` : ''}
       </div>`;
+    const calcBtnEl = card.querySelector('.calc-add');
+    if (calcBtnEl) {
+      calcBtnEl.addEventListener('click', (e) => {
+        e.stopPropagation();
+        toggleCalc(entryFromResult(r));
+      });
+    }
+    const titleEl = card.querySelector('.res-title');
+    if (titleEl) highlight(titleEl, hl.tokens || [], hl.phrases || []);
+    const snipEl = card.querySelector('.res-snip');
+    if (snipEl) highlight(snipEl, hl.tokens || [], hl.phrases || []);
     card.addEventListener('click', () => {
       setActive(i);
       openResult(r);
@@ -859,13 +1075,815 @@ function renderResults(res) {
     listEl.appendChild(card);
   });
 
+  const wikiHint = document.createElement('div');
+  wikiHint.className = 'empty wiki-suggest';
+  wikiHint.innerHTML = `Не нашли в базе? <button class="ghost small" type="button">Открыть вики</button>`;
+  wikiHint.querySelector('button').addEventListener('click', () => setTab('wiki'));
+  listEl.appendChild(wikiHint);
+
   showWelcome();
   setActive(0);
 }
 
 function openResult(r) {
+  if (query.trim()) recordQuery(query);
   if (r && r.num) openArticle(r.docId, r.num);
   else if (r) openDoc(r.docId, null);
+}
+
+/* ------------------------- калькулятор наказания ------------------------- */
+/* Отмеченные статьи УК суммируются по сроку (время — по пересчёту УК:
+   1 год = 30 мин, 1 месяц = 3 мин) и штрафу. Числовых коэффициентов за
+   смягчающие/рецидив в УК нет (ст. 4.3 — только их учёт), поэтому проценты
+   ниже — явная настройка «под практику сервера», по умолчанию всё выключено. */
+
+const CALC_KEY = 'nova.calculator.v1';
+const CALC_FLAGS_KEY = 'nova.calculator.flags.v1';
+let calcItems = [];
+try {
+  calcItems = JSON.parse(localStorage.getItem(CALC_KEY) || '[]');
+  if (!Array.isArray(calcItems)) calcItems = [];
+} catch {
+  calcItems = [];
+}
+let calcFlags = { mit: {}, rec: false, mitPct: 25, recPct: 25 };
+try {
+  const f = JSON.parse(localStorage.getItem(CALC_FLAGS_KEY) || '{}');
+  if (f && typeof f === 'object') calcFlags = { ...calcFlags, ...f };
+} catch {}
+
+const MITIGATING = [
+  'Раскаяние лица',
+  'Добровольное прекращение противоправного поведения',
+  'Явка с повинной',
+  'Содействие органам правопорядка',
+  'Предотвращение вредных последствий / добровольное возмещение ущерба',
+];
+
+function saveCalc() {
+  try {
+    localStorage.setItem(CALC_KEY, JSON.stringify(calcItems));
+  } catch {}
+}
+
+function saveCalcFlags() {
+  try {
+    localStorage.setItem(CALC_FLAGS_KEY, JSON.stringify(calcFlags));
+  } catch {}
+}
+
+function calcKeyOf(e) {
+  return `${e.docId}#${e.num}`;
+}
+
+function inCalc(docId, num) {
+  return calcItems.some((e) => e.docId === docId && String(e.num) === String(num));
+}
+
+function calcFactor() {
+  const hasMit = MITIGATING.some((_, i) => calcFlags.mit && calcFlags.mit[i]);
+  let f = 1;
+  if (hasMit) f *= 1 - Number(calcFlags.mitPct || 0) / 100;
+  if (calcFlags.rec) f *= 1 + Number(calcFlags.recPct || 0) / 100;
+  return f;
+}
+
+function termMinutesFromText(text) {
+  const re = /(?:от\s+)?(\d+)(?:\s*(?:до|[-–—])\s*(\d+))?\s*(лет|год[а-я]*|месяц[а-я]*)/gi;
+  let min = 0;
+  let max = 0;
+  let found = false;
+  let m;
+  while ((m = re.exec(String(text || '')))) {
+    const mult = /месяц/i.test(m[3]) ? 3 : 30;
+    const lo = Number(m[1]);
+    const hi = m[2] ? Number(m[2]) : lo;
+    if (!Number.isFinite(lo) || !Number.isFinite(hi)) continue;
+    min += lo * mult;
+    max += hi * mult;
+    found = true;
+  }
+  return found ? { min, max } : null;
+}
+
+function entryTerm(e) {
+  if (e.term && (e.term.min || e.term.max)) return { min: e.term.min || 0, max: e.term.max || e.term.min || 0 };
+  const texts = e.punishments && e.punishments.length ? e.punishments.join(' ') : e.punishment || '';
+  return termMinutesFromText(texts);
+}
+
+function fineRange(e) {
+  const texts = [e.fine || '', ...(e.punishments || []), e.punishment || ''].join(' ');
+  const nums = [];
+  const re = /(\d[\d.]*\d|\d)\s*(?:\$|долл)/gi;
+  let m;
+  while ((m = re.exec(texts))) {
+    const raw = m[1].replace(/\s+/g, '');
+    const n = /^\d{1,3}(\.\d{3})+$/.test(raw) ? Number(raw.replace(/\./g, '')) : Number(raw);
+    if (Number.isFinite(n) && n > 0) nums.push(n);
+  }
+  if (!nums.length) return null;
+  return { min: Math.min(...nums), max: Math.max(...nums) };
+}
+
+function fmtMoney(n) {
+  return Math.round(n).toLocaleString('ru-RU') + '$';
+}
+
+/* Срок по приговору в месяцах — из текста наказания (1 год = 12 мес.).
+   Реальные минуты считаются отдельно (1 год = 30 мин, 1 месяц = 3 мин),
+   поэтому обратный пересчёт минут в месяцы не используется. */
+function sentenceMonthsFromText(text) {
+  const re = /(?:от\s+)?(\d+)(?:\s*(?:до|[-–—])\s*(\d+))?\s*(лет|год[а-я]*|месяц[а-я]*)/gi;
+  let min = 0;
+  let max = 0;
+  let found = false;
+  let m;
+  while ((m = re.exec(String(text || '')))) {
+    const mult = /месяц/i.test(m[3]) ? 1 : 12;
+    const lo = Number(m[1]) * mult;
+    const hi = (m[2] ? Number(m[2]) : Number(m[1])) * mult;
+    if (!Number.isFinite(lo) || !Number.isFinite(hi)) continue;
+    min += lo;
+    max += hi;
+    found = true;
+  }
+  return found ? { min, max } : null;
+}
+
+function entrySentenceMonths(e) {
+  const texts = e.punishments && e.punishments.length ? e.punishments.join(' ') : e.punishment || '';
+  return sentenceMonthsFromText(texts);
+}
+
+function fmtSentence(months) {
+  if (!months || months <= 0) return '—';
+  const years = Math.floor(months / 12);
+  let rest = months - years * 12;
+  rest = Math.round(rest * 10) / 10;
+  const parts = [];
+  if (years > 0) parts.push(`${years} ${plural(years, 'год', 'года', 'лет')}`);
+  if (rest > 0 || !parts.length) {
+    const restTxt = Number.isInteger(rest) ? String(rest) : rest.toFixed(1).replace('.', ',');
+    parts.push(`${restTxt} ${plural(Math.round(rest), 'месяц', 'месяца', 'месяцев')}`);
+  }
+  return parts.join(' ');
+}
+
+function calcTotals() {
+  const factor = calcFactor();
+  let tMin = 0;
+  let tMax = 0;
+  let hasTerm = false;
+  let sMin = 0;
+  let sMax = 0;
+  let hasSentence = false;
+  let fMin = 0;
+  let fMax = 0;
+  let hasFine = false;
+  let maxStars = 0;
+  const byCode = {};
+  for (const e of calcItems) {
+    const code = e.code || 'УК';
+    const bc = byCode[code] || (byCode[code] = { fMin: 0, fMax: 0, hasFine: false, tMin: 0, tMax: 0, hasTerm: false, sMin: 0, sMax: 0, hasSentence: false, maxStars: 0 });
+    const t = entryTerm(e);
+    if (t) {
+      hasTerm = true;
+      tMin += t.min;
+      tMax += t.max;
+      bc.hasTerm = true;
+      bc.tMin += t.min;
+      bc.tMax += t.max;
+    }
+    const sm = entrySentenceMonths(e);
+    if (sm) {
+      hasSentence = true;
+      sMin += sm.min;
+      sMax += sm.max;
+      bc.hasSentence = true;
+      bc.sMin += sm.min;
+      bc.sMax += sm.max;
+    }
+    const fr = fineRange(e);
+    if (fr) {
+      hasFine = true;
+      fMin += fr.min;
+      fMax += fr.max;
+      bc.hasFine = true;
+      bc.fMin += fr.min;
+      bc.fMax += fr.max;
+    }
+    if (e.stars && e.stars > maxStars) maxStars = e.stars;
+    if (e.stars && e.stars > bc.maxStars) bc.maxStars = e.stars;
+  }
+  return {
+    factor,
+    termMin: hasTerm ? tMin * factor : 0,
+    termMax: hasTerm ? tMax * factor : 0,
+    hasTerm,
+    sentMin: hasSentence ? sMin * factor : 0,
+    sentMax: hasSentence ? sMax * factor : 0,
+    hasSentence,
+    fineMin: hasFine ? fMin * factor : 0,
+    fineMax: hasFine ? fMax * factor : 0,
+    hasFine,
+    maxStars,
+    banYears: BAN_YEARS[maxStars] || 0,
+    byCode,
+  };
+}
+
+function protocolLine() {
+  if (!calcItems.length) return '';
+  const t = calcTotals();
+  const f = t.factor;
+  const codeOrder = ['УК', 'ДК', 'АК'];
+  const codes = Array.from(new Set(calcItems.map((e) => e.code || 'УК'))).sort(
+    (a, b) => (codeOrder.includes(a) ? codeOrder.indexOf(a) : 99) - (codeOrder.includes(b) ? codeOrder.indexOf(b) : 99)
+  );
+  const money = (mn, mx) => (mn === mx ? fmtMoney(mn) : `${fmtMoney(mn)}–${fmtMoney(mx)}`);
+  const bits = [];
+  let fineCodes = 0;
+  for (const code of codes) {
+    const bc = t.byCode[code];
+    if (!bc) continue;
+    const nums = calcItems.filter((e) => (e.code || 'УК') === code).map((e) => e.num).join(' ');
+    const det = [];
+    if (bc.hasSentence || bc.hasTerm) {
+      const sMin = bc.sMin * f;
+      const sMax = bc.sMax * f;
+      const sent = bc.hasSentence ? fmtSentence(Math.round(sMin)) + (sMin !== sMax ? `–${fmtSentence(Math.round(sMax))}` : '') : '';
+      const tMin = Math.round(bc.tMin * f);
+      const tMax = Math.round(bc.tMax * f);
+      const mins = tMin === tMax ? `${tMin} мин` : `${tMin}–${tMax} мин`;
+      det.push(`лишение свободы ${sent}${sent && bc.hasTerm ? ' ' : ''}${bc.hasTerm ? `(≈ ${mins})` : ''}`.trim());
+    }
+    if (bc.hasFine) {
+      fineCodes++;
+      det.push(`штраф ${money(Math.round(bc.fMin * f), Math.round(bc.fMax * f))}`);
+    }
+    if (bc.maxStars) det.push(`запрет на госслужбу ${BAN_YEARS[bc.maxStars] || '—'} лет`);
+    bits.push(`${nums} ${code}${det.length ? ' — ' + det.join('; ') : ''}.`);
+  }
+  if (fineCodes > 1 && t.hasFine) bits.push(`Общая сумма штрафов: ${money(Math.round(t.fineMin), Math.round(t.fineMax))}.`);
+  const hasMit = MITIGATING.some((_, i) => calcFlags.mit && calcFlags.mit[i]);
+  const adj = [];
+  if (hasMit) adj.push(`смягчающие обстоятельства учтены (−${calcFlags.mitPct}%)`);
+  if (calcFlags.rec) adj.push(`рецидив (+${calcFlags.recPct}%)`);
+  if (adj.length) bits.push(adj.join(', ').replace(/^./, (c) => c.toUpperCase()) + '.');
+  return bits.join(' ');
+}
+
+function resetCalc() {
+  calcItems = [];
+  calcFlags = { mit: {}, rec: false, mitPct: 25, recPct: 25 };
+  saveCalc();
+  saveCalcFlags();
+  updateCalcBadge();
+  renderCalc();
+  toast('Калькулятор сброшен');
+}
+
+function updateCalcBadge() {
+  const b = $('calcCount');
+  if (b) {
+    b.hidden = !calcItems.length;
+    b.textContent = String(calcItems.length);
+  }
+  const btn = $('calcBtn');
+  if (btn) btn.classList.toggle('has-items', calcItems.length > 0);
+  document.querySelectorAll('[data-calc-key]').forEach((el) => {
+    const on = calcItems.some((e) => calcKeyOf(e) === el.dataset.calcKey);
+    el.textContent = on ? '✓' : '+';
+    el.classList.toggle('in', on);
+  });
+  const artBtn = $('calcArtBtn');
+  if (artBtn && currentDoc && currentDoc.article) {
+    const on = inCalc(currentDoc.id, currentDoc.article.num);
+    artBtn.textContent = on ? '✓ В калькуляторе' : '+ Калькулятор';
+    artBtn.classList.toggle('in', on);
+  }
+}
+
+function toggleCalc(entry) {
+  const i = calcItems.findIndex((e) => e.docId === entry.docId && String(e.num) === String(entry.num));
+  if (i >= 0) {
+    calcItems.splice(i, 1);
+    toast(`Ст. ${entry.num} убрана из калькулятора`);
+  } else {
+    calcItems.push(entry);
+    toast(`Ст. ${entry.num} добавлена в калькулятор`);
+  }
+  saveCalc();
+  updateCalcBadge();
+  const cv = $('calcView');
+  if (cv && !cv.hidden) renderCalc();
+}
+
+function entryFromResult(r) {
+  return {
+    docId: r.docId,
+    num: String(r.num),
+    code: r.code || 'УК',
+    title: r.title || '',
+    punishment: r.punishment || '',
+    punishments: r.punishments || [],
+    fine: r.fine || '',
+    stars: r.stars || 0,
+    banDays: r.banDays || 0,
+    term: r.term || null,
+  };
+}
+
+function entryFromArticle(doc, article) {
+  return {
+    docId: doc.id,
+    num: String(article.num),
+    code: doc.code || 'УК',
+    title: article.title || '',
+    punishment: article.punishment || '',
+    punishments: article.punishments || [],
+    fine: article.fine || '',
+    stars: article.stars || 0,
+    banDays: article.banDays || 0,
+    term: article.term || null,
+  };
+}
+
+function renderCalc() {
+  const body = $('calcBody');
+  if (!body) return;
+  if (!calcItems.length) {
+    body.innerHTML = `<div class="calc-empty">
+      <p><b>Пока пусто.</b> Отметьте статьи УК, ДК и АК кнопкой «<b>+</b>» в результатах поиска, в тексте кодекса или «+ Калькулятор» в карточке статьи — например, найдите <button class="ghost small" data-calc-search="§6.2" type="button">§6.2</button>.</p>
+      <p class="calc-note">Срок считается по пересчёту постранично: 1 год лишения свободы = 30 минут, 1 месяц = 3 минуты. Звёзды статьи дают срок запрета на госслужбу (ст. 4.13 УК), в итог берётся максимальный.</p>
+    </div>`;
+    return;
+  }
+  const pctOptions = (cur) =>
+    [0, 10, 25, 33, 50].map((v) => `<option value="${v}"${v === Number(cur) ? ' selected' : ''}>${v}%</option>`).join('');
+  const t = calcTotals();
+  const itemRows = calcItems
+    .map((e, i) => {
+      const fr = fineRange(e);
+      const tm = entryTerm(e);
+      return `<div class="calc-item">
+        <span class="code-badge code-${escHtml((e.code || 'ук').toLowerCase())}">${escHtml(e.code || 'УК')}</span>
+        <div class="calc-item-main">
+          <div class="calc-item-title">ст. ${escHtml(e.num)} — ${escHtml(clipLine(e.title || (e.punishments || []).join(' ') || e.punishment || '', 90))}</div>
+          <div class="calc-item-sub">
+            ${e.punishment || (e.punishments || []).length ? `<span>${escHtml(clipLine((e.punishments || []).join('; ') || e.punishment, 110))}</span>` : ''}
+            ${tm ? `<span class="pen-chip term">≈ ${tm.min === tm.max ? tm.min : tm.min + '–' + tm.max} мин</span>` : ''}
+            ${fr ? `<span class="pen-chip fine">штраф ${fr.min === fr.max ? fmtMoney(fr.min) : fmtMoney(fr.min) + '–' + fmtMoney(fr.max)}</span>` : ''}
+            ${e.stars ? `<span class="pen-chip ban">${escHtml(starsText(e.stars))} запрет ${BAN_YEARS[e.stars] || '—'} лет</span>` : ''}
+          </div>
+        </div>
+        <button class="ghost icon calc-remove" data-calc-remove="${i}" title="Убрать из калькулятора" aria-label="Убрать ст. ${escHtml(e.num)} из калькулятора">✕</button>
+      </div>`;
+    })
+    .join('');
+
+  body.innerHTML = `
+    <div class="calc-items">${itemRows}</div>
+    <div class="calc-controls">
+      <div class="calc-group">
+        <div class="calc-group-title">Смягчающие обстоятельства <span>(АК, ст. 3.3)</span></div>
+        ${MITIGATING.map((m, i) => `<label class="check"><input type="checkbox" data-mit="${i}"${calcFlags.mit && calcFlags.mit[i] ? ' checked' : ''}><span>${escHtml(m)}</span></label>`).join('')}
+        <label class="calc-pct">Скидка к сроку и штрафу
+          <select id="calcMitPct" aria-label="Процент смягчения">${pctOptions(calcFlags.mitPct)}</select>
+        </label>
+      </div>
+      <div class="calc-group">
+        <div class="calc-group-title">Рецидив</div>
+        <label class="check"><input type="checkbox" id="calcRec"${calcFlags.rec ? ' checked' : ''}><span>Совершение повторно / при рецидиве</span></label>
+        <label class="calc-pct">Надбавка к сроку и штрафу
+          <select id="calcRecPct" aria-label="Процент надбавки за рецидив">${pctOptions(calcFlags.recPct)}</select>
+        </label>
+        <p class="calc-note">В УК числовых коэффициентов за смягчающие и рецидив нет (ст. 4.3 — только их учёт при назначении). Проценты здесь — настройка под практику сервера; по умолчанию ничего не применяется.</p>
+      </div>
+    </div>
+    <div class="calc-totals">
+      ${t.hasSentence || t.hasTerm ? `<div class="calc-total"><span class="calc-total-label">Суммарный срок</span><b>${t.hasSentence ? fmtSentence(t.sentMin) + (t.sentMin !== t.sentMax ? ' – ' + fmtSentence(t.sentMax) : '') : '—'}</b>${t.hasTerm ? `<span class="calc-total-sub">≈ ${Math.round(t.termMin)}${t.termMin !== t.termMax ? '–' + Math.round(t.termMax) : ''} мин реального времени</span>` : ''}</div>` : ''}
+      ${t.hasFine ? `<div class="calc-total"><span class="calc-total-label">Суммарный штраф</span><b>${t.fineMin === t.fineMax ? fmtMoney(Math.round(t.fineMin)) : fmtMoney(Math.round(t.fineMin)) + ' – ' + fmtMoney(Math.round(t.fineMax))}</b>${['УК', 'ДК', 'АК'].filter((c) => t.byCode[c] && t.byCode[c].hasFine).length > 1 ? `<span class="calc-total-sub">${['УК', 'ДК', 'АК'].filter((c) => t.byCode[c] && t.byCode[c].hasFine).map((c) => `${c} ${t.byCode[c].fMin * t.factor === t.byCode[c].fMax * t.factor ? fmtMoney(Math.round(t.byCode[c].fMin * t.factor)) : fmtMoney(Math.round(t.byCode[c].fMin * t.factor)) + '–' + fmtMoney(Math.round(t.byCode[c].fMax * t.factor))}`).join(' · ')}</span>` : ''}</div>` : ''}
+      ${t.maxStars ? `<div class="calc-total"><span class="calc-total-label">Запрет на госслужбу</span><b>${escHtml(starsText(t.maxStars))} ${t.banYears} лет</b><span class="calc-total-sub">по самой тяжёлой статье</span></div>` : ''}
+      ${t.factor !== 1 ? `<div class="calc-total"><span class="calc-total-label">Коэффициент</span><b>× ${t.factor.toFixed(2)}</b><span class="calc-total-sub">смягчающие / рецидив</span></div>` : ''}
+    </div>
+    <div class="calc-protocol-label">Строка для протокола</div>
+    <pre class="calc-protocol" id="calcProtocol">${escHtml(protocolLine())}</pre>
+    <div class="calc-actions">
+      <button class="ghost" id="calcCopyBtn" type="button">Копировать строку</button>
+      <button class="ghost danger" id="calcClear" type="button">Сбросить всё</button>
+    </div>`;
+}
+
+function copyText(text) {
+  if (!text) return Promise.resolve(false);
+  try {
+    if (window.api && api.copy) {
+      api.copy(text);
+      return Promise.resolve(true);
+    }
+  } catch {}
+  if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(text).then(() => true).catch(() => false);
+  return Promise.resolve(false);
+}
+
+function openCalc() {
+  renderCalc();
+  showPanel('calc');
+  updateCalcBadge();
+  qInput.focus();
+}
+
+/* ------------------------------ таймер задержания ------------------------------ */
+
+const TIMER_DEADLINES = [
+  { sec: 3600, label: 'Срок задержания — не более 1 часа (ПК 5.2)' },
+];
+let timerRunning = false;
+let timerStartTs = 0;
+let timerAccum = 0;
+let timerFired = new Set();
+let timerTickId = null;
+let timerBuilt = false;
+let rightsLoaded = false;
+let rightsLoading = false;
+
+function timerElapsed() {
+  return timerAccum + (timerRunning ? (Date.now() - timerStartTs) / 1000 : 0);
+}
+
+function fmtClock(sec) {
+  sec = Math.max(0, Math.floor(sec));
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = sec % 60;
+  const p2 = (n) => String(n).padStart(2, '0');
+  return h > 0 ? `${h}:${p2(m)}:${p2(s)}` : `${p2(m)}:${p2(s)}`;
+}
+
+function renderTimer() {
+  const body = $('timerBody');
+  if (!body) return;
+  body.innerHTML = `
+    <div class="timer-clock" id="timerClock" aria-live="off">00:00</div>
+    <div class="timer-controls">
+      <button class="ghost primary-wide-inline" id="timerToggle" type="button">▶ Старт</button>
+      <button class="ghost" id="timerReset" type="button">Сброс</button>
+    </div>
+    <p class="calc-note">Пауза останавливает срок: в него не включаются ожидание адвоката и прокурора, конфиденциальная беседа, допрос и просмотр видео (ПК 5.2). КПЗ здесь ни при чём: по ст. 4.5 УК виновный помещается в КПЗ как в пенитенциарное учреждение — это время отбывания наказания (комментарии законодателя: КПЗ до 30 мин), а не срок задержания.</p>
+    <div class="timer-marks" id="timerMarks"></div>
+    <div class="calc-protocol-label">Подтаймеры вызовов</div>
+    <div class="sub-timers">${['lawyer', 'prosecutor', 'boss'].map((k) => subTimerHtml(k)).join('')}</div>
+    <div class="calc-protocol-label">Права задержанного — ПК 5.5</div>
+    <div class="rights-card markdown" id="timerRights">Загружаю карточку прав…</div>`;
+  timerBuilt = true;
+  updateTimerUI();
+}
+
+function updateTimerUI() {
+  const clock = $('timerClock');
+  if (!clock) return;
+  const el = timerElapsed();
+  clock.textContent = fmtClock(el);
+  clock.classList.toggle('over', el >= 3600);
+  const marks = $('timerMarks');
+  if (marks) {
+    marks.innerHTML = TIMER_DEADLINES.map((d, i) => {
+      const passed = el >= d.sec;
+      const remain = d.sec - el;
+      const left = passed ? 'прошло' : 'осталось ' + fmtClock(remain);
+      return `<div class="timer-mark${passed ? ' passed' : ''}${i === TIMER_DEADLINES.length - 1 && passed ? ' final' : ''}">
+        <b>${escHtml(fmtClock(d.sec))}</b><span>${escHtml(d.label)}</span><em>${left}</em></div>`;
+    }).join('');
+  }
+  const tog = $('timerToggle');
+  if (tog) tog.textContent = timerRunning ? '⏸ Пауза (не в срок)' : el > 0 ? '▶ Продолжить' : '▶ Старт';
+}
+
+function timerTick() {
+  const el = timerElapsed();
+  for (const d of TIMER_DEADLINES) {
+    if (el >= d.sec && !timerFired.has(d.sec)) {
+      timerFired.add(d.sec);
+      toast('Таймер задержания: ' + d.label);
+    }
+  }
+  updateTimerUI();
+}
+
+function setTimerRunning(run) {
+  if (run && !timerRunning) {
+    timerStartTs = Date.now();
+    timerRunning = true;
+    if (!timerTickId) timerTickId = setInterval(timerTick, 250);
+  } else if (!run && timerRunning) {
+    timerAccum += (Date.now() - timerStartTs) / 1000;
+    timerRunning = false;
+  }
+  updateTimerUI();
+}
+
+function resetTimer() {
+  setTimerRunning(false);
+  timerAccum = 0;
+  timerFired = new Set();
+  updateTimerUI();
+}
+
+/* ----------------------- подтаймеры вызовов (ПК 5.8 / 5.13) ----------------------- */
+
+const SUB_DEFS = {
+  lawyer: { title: 'Адвокат', art: 'ПК 5.8', callSec: 180, arriveSec: 300, fromRequest: false, callName: 'ответа адвоката', arriveName: 'прибытия адвоката' },
+  prosecutor: { title: 'Прокурор', art: 'ПК 5.13', callSec: 600, arriveSec: 600, fromRequest: true, callName: 'подтверждения от прокурора', arriveName: 'прибытия прокурора' },
+  boss: { title: 'Начальство', art: 'ПК 5.13', callSec: 600, arriveSec: 600, fromRequest: true, callName: 'подтверждения от начальства', arriveName: 'прибытия начальства' },
+};
+
+function newSub() {
+  return { phase: 'idle', t0: 0, bank: 0, reqT0: 0, reqBank: 0, firedCall: false, firedArrive: false };
+}
+
+const subs = { lawyer: newSub(), prosecutor: newSub(), boss: newSub() };
+let subTickId = null;
+let currentCheckKind = 'detain';
+
+function subActive(s) {
+  return s.phase === 'call' || s.phase === 'arrive';
+}
+
+function subPhaseSec(s) {
+  return s.bank + (subActive(s) ? (Date.now() - s.t0) / 1000 : 0);
+}
+
+function subReqSec(s) {
+  return s.reqBank + (subActive(s) ? (Date.now() - s.reqT0) / 1000 : 0);
+}
+
+function subUsedSec(key) {
+  const s = subs[key];
+  const d = SUB_DEFS[key];
+  if (s.phase === 'arrive' && d.fromRequest) return subReqSec(s);
+  return subPhaseSec(s);
+}
+
+function subTimerHtml(key) {
+  const d = SUB_DEFS[key];
+  return `<div class="sub-timer" data-sub="${key}">
+    <div class="sub-head"><b>${escHtml(d.title)}</b><span class="sub-art">${escHtml(d.art)}</span><span class="sub-clock">--:--</span></div>
+    <div class="sub-phase">не вызван</div>
+    <div class="sub-actions">
+      <button class="ghost small" data-sub-act="start" data-sub="${key}" type="button" title="Запустить таймер вызова: ${escHtml(d.title)}">Вызов</button>
+      <button class="ghost small" data-sub-act="accept" data-sub="${key}" type="button" title="Вызов приняли — запустить таймер на прибытие" hidden>Приняли вызов</button>
+      <button class="ghost small" data-sub-act="arrive" data-sub="${key}" type="button" title="Прибыл — остановить таймер" hidden>Прибыл</button>
+      <button class="ghost small" data-sub-act="reset" data-sub="${key}" type="button" title="Сбросить подтаймер" hidden>Сброс</button>
+    </div>
+    <div class="sub-hint"></div>
+  </div>`;
+}
+
+function updateSubTimers() {
+  document.querySelectorAll('[data-sub].sub-timer').forEach((w) => {
+    const key = w.dataset.sub;
+    const d = SUB_DEFS[key];
+    const s = subs[key];
+    if (!d || !s) return;
+    const clock = w.querySelector('.sub-clock');
+    const phaseEl = w.querySelector('.sub-phase');
+    const hint = w.querySelector('.sub-hint');
+    let over = false;
+    if (s.phase === 'idle') {
+      clock.textContent = '--:--';
+      phaseEl.textContent = 'не вызван';
+      hint.textContent = '';
+    } else if (s.phase === 'done') {
+      clock.textContent = fmtClock(subReqSec(s));
+      phaseEl.textContent = 'прибыл(а)';
+      hint.textContent = `Вызов закрыт за ${fmtClock(subReqSec(s))}`;
+    } else if (s.phase === 'call') {
+      const used = subPhaseSec(s);
+      const remain = d.callSec - used;
+      over = remain < 0;
+      clock.textContent = fmtClock(used);
+      phaseEl.textContent = `ожидание ${d.callName}`;
+      hint.textContent = remain >= 0 ? `осталось ${fmtClock(remain)} из ${fmtClock(d.callSec)}` : `нет ответа дольше ${fmtClock(d.callSec)} — лимит (${d.art}) превышен`;
+    } else {
+      const used = subUsedSec(key);
+      const remain = d.arriveSec - used;
+      over = remain < 0;
+      clock.textContent = fmtClock(used);
+      phaseEl.textContent = `ожидание ${d.arriveName}`;
+      hint.textContent = remain >= 0
+        ? (d.fromRequest ? `осталось ${fmtClock(remain)} из ${fmtClock(d.arriveSec)} с момента запроса` : `осталось ${fmtClock(remain)} из ${fmtClock(d.arriveSec)}`)
+        : `не прибыл(а) за ${fmtClock(d.arriveSec)} (${d.art})`;
+    }
+    w.classList.toggle('over', over);
+    const btn = (act) => w.querySelector(`[data-sub-act="${act}"]`);
+    const bStart = btn('start');
+    const bAccept = btn('accept');
+    const bArrive = btn('arrive');
+    const bReset = btn('reset');
+    if (bStart) {
+      bStart.hidden = s.phase === 'call' || s.phase === 'arrive';
+      bStart.textContent = s.phase === 'done' ? 'Вызвать снова' : 'Вызов';
+    }
+    if (bAccept) bAccept.hidden = s.phase !== 'call';
+    if (bArrive) bArrive.hidden = s.phase !== 'arrive';
+    if (bReset) bReset.hidden = s.phase === 'idle';
+  });
+}
+
+function subTick() {
+  let anyActive = false;
+  for (const key of Object.keys(SUB_DEFS)) {
+    const s = subs[key];
+    const d = SUB_DEFS[key];
+    if (!subActive(s)) continue;
+    anyActive = true;
+    if (s.phase === 'call' && !s.firedCall && subPhaseSec(s) >= d.callSec) {
+      s.firedCall = true;
+      toast(`Подтаймер «${d.title}»: нет ${d.callName} за ${fmtClock(d.callSec)} (${d.art})`);
+    }
+    if (s.phase === 'arrive' && !s.firedArrive && subUsedSec(key) >= d.arriveSec) {
+      s.firedArrive = true;
+      toast(`Подтаймер «${d.title}»: нет ${d.arriveName} за ${fmtClock(d.arriveSec)} (${d.art})`);
+    }
+  }
+  updateSubTimers();
+  if (!anyActive && subTickId) {
+    clearInterval(subTickId);
+    subTickId = null;
+  }
+}
+
+function ensureSubTicker() {
+  if (!subTickId) subTickId = setInterval(subTick, 250);
+}
+
+function subAction(key, act) {
+  const s = subs[key];
+  const d = SUB_DEFS[key];
+  if (!s || !d) return;
+  const now = Date.now();
+  if (act === 'start') {
+    subs[key] = newSub();
+    const ns = subs[key];
+    ns.phase = 'call';
+    ns.t0 = now;
+    ns.reqT0 = now;
+    ensureSubTicker();
+    toast(`Вызов: ${d.title.toLowerCase()} (${d.art})`);
+  } else if (act === 'accept' && s.phase === 'call') {
+    s.reqBank = subReqSec(s);
+    s.bank = 0;
+    s.t0 = now;
+    s.phase = 'arrive';
+    ensureSubTicker();
+    toast(`${d.title}: вызов приняли — таймер на прибытие запущен`);
+  } else if (act === 'arrive' && subActive(s)) {
+    s.bank = subPhaseSec(s);
+    s.reqBank = subReqSec(s);
+    s.phase = 'done';
+    toast(`${d.title}: прибыл(а) за ${fmtClock(s.reqBank)} (${d.art})`);
+  } else if (act === 'reset') {
+    subs[key] = newSub();
+  }
+  updateSubTimers();
+  if (act === 'arrive' || act === 'reset') subTick();
+}
+
+function onSubClick(e) {
+  const b = e.target.closest('[data-sub-act]');
+  if (!b) return false;
+  subAction(b.dataset.sub, b.dataset.subAct);
+  return true;
+}
+
+async function ensureRightsLoaded() {
+  if (rightsLoaded || rightsLoading) return;
+  rightsLoading = true;
+  const fallback =
+    '<p>Вы имеете право хранить молчание. Всё, что вы скажете, может и будет использовано против вас. Вы имеете право на адвоката.</p><p>Если права не ясны — сотрудник обязан разъяснить повторно (ПК 5.5.1).</p>';
+  try {
+    const pc = findDocByPin('ПК');
+    let html = '';
+    if (pc) {
+      const data = await api.getArticle(pc.id, '5.5');
+      if (data && data.html) html = data.html;
+    }
+    const finalHtml = html || fallback;
+    const t = $('timerRights');
+    if (t) t.innerHTML = finalHtml;
+    const m = $('mirandaBody');
+    if (m) m.innerHTML = finalHtml;
+    rightsLoaded = true;
+  } catch {
+    const t = $('timerRights');
+    if (t) t.innerHTML = fallback;
+    const m = $('mirandaBody');
+    if (m) m.innerHTML = fallback;
+    rightsLoaded = true;
+  } finally {
+    rightsLoading = false;
+  }
+}
+
+function openTimer() {
+  showPanel('timer');
+  if (!timerBuilt) renderTimer();
+  else updateTimerUI();
+  updateSubTimers();
+  ensureRightsLoaded();
+  qInput.focus();
+}
+
+function openMiranda() {
+  showPanel('miranda');
+  ensureRightsLoaded();
+  const mb = $('mirandaBody');
+  if (mb && !mb.innerHTML) mb.textContent = 'Загружаю карточку прав…';
+  qInput.focus();
+}
+
+/* -------------------------------- чек-листы -------------------------------- */
+
+const CHECKS = {
+  detain: {
+    title: 'Законное задержание',
+    meta: 'ПК, глава 5 · отмечайте шаги по ходу дела',
+    steps: [
+      { t: 'Есть законное основание: застигнут при преступлении или со следами, ≥3 свидетеля с доказательствами, видеозапись, действующий ордер, розыск/ориентировка, существенные факты', num: '5.1' },
+      { t: 'При необходимости применить наручники', num: '5.4' },
+      { t: 'Представиться, предъявить служебное удостоверение или идентификационный знак (жетон, бейдж)', num: '5.4' },
+      { t: 'Разъяснить основание и предполагаемые нарушенные статьи; по ордеру — назвать номер и дату публикации', num: '5.4' },
+      { t: 'Первичный личный обыск; установить личность (маску при необходимости снять принудительно)', num: '5.4' },
+      { t: 'Разъяснить права задержанного — карточка Миранды', num: '5.5', miranda: true },
+      { t: 'Требует адвоката — запрос в рацию и State; ответ обязан прийти за 3 минуты, прибытие — за 5 минут, иначе после решения о виновности можно переходить к наказанию', num: '5.8', subs: ['lawyer'] },
+      { t: 'Уведомить прокурора и руководство по рации департамента — ожидаются в течение 10 минут с момента запроса; кто прибыл, тот и принимает решение о виновности', num: '5.13', subs: ['prosecutor', 'boss'] },
+      { t: 'Доставить в пенитенциарное учреждение или допросную; вторичный обыск при необходимости', num: '5.4' },
+      { t: 'Вести видеозапись: разъяснять адвокату причины и действия, предъявлять запись по требованию', num: '5.11' },
+      { t: 'Срок задержания — не более 1 часа с момента фактического ограничения свободы (таймер — кнопка «Таймер»)', num: '5.2', timer: true },
+      { t: 'Подозрение не подтвердилось, нет доказательств или срок истёк — освободить', num: '5.3' },
+    ],
+  },
+  search: {
+    title: 'Законный обыск',
+    meta: 'ПК, глава 7 · личный, транспорта, жилища',
+    steps: [
+      { t: 'Личный обыск — только при законном задержании, по ордеру прокуратуры или в прямо предусмотренном законом случае', num: '7.1' },
+      { t: 'Обыск транспортного средства — ориентировка, незаконные предметы у водителя при личном обыске, ордер, розыск использующего лица и др.', num: '7.2' },
+      { t: 'Предъявить удостоверение, разъяснить основание, назвать номер ордера; ход обыска и найденное фиксируются на видео', num: '7.3' },
+      { t: 'Жилище и частная собственность — ордер судьи или Генерального прокурора', num: '7.4' },
+      { t: 'Без ордера — только неотложность: до входа зафиксировать факты на видео и объяснить, почему ордер приведёт к утрате цели', num: '7.4' },
+      { t: 'Без ордера — не позднее 1 часа направить рапорт в Генпрокуратуру с записью', num: '7.5' },
+      { t: 'Только легальное оружие/имущество с лицензиями не изымать (изъятие — при помещении в пенитенциарное учреждение)', num: '7.6' },
+      { t: 'Обнаружено нелегальное — изъятию подлежит всё найденное оружие и предметы, включая легальное', num: '7.7' },
+    ],
+  },
+};
+
+function openCheck(kind) {
+  const c = CHECKS[kind];
+  if (!c) return;
+  currentCheckKind = kind;
+  $('checkTitle').textContent = c.title;
+  $('checkMeta').textContent = c.meta;
+  const body = $('checkBody');
+  body.innerHTML = `
+    <div class="check-progress" id="checkProgress">${c.title}: готово 0 из ${c.steps.length}</div>
+    ${c.steps
+      .map(
+        (s, i) => `<div class="check-step">
+          <label class="check"><input type="checkbox" data-step="${i}"><span></span></label>
+          <div class="check-step-text">${escHtml(s.t)}</div>
+          <button class="ghost small check-link" data-check-num="${escHtml(s.num)}" data-check-miranda="${s.miranda ? '1' : ''}" data-check-timer="${s.timer ? '1' : ''}" type="button" title="Открыть ст. ${escHtml(s.num)} ПК">ст. ${escHtml(s.num)} ↗</button>
+          ${s.subs && s.subs.length ? `<div class="check-subs">${s.subs.map((k) => subTimerHtml(k)).join('')}</div>` : ''}
+        </div>`
+      )
+      .join('')}`;
+  showPanel('check');
+  updateSubTimers();
+  qInput.focus();
+}
+
+function resetCheck() {
+  const c = CHECKS[currentCheckKind] || CHECKS.detain;
+  const body = $('checkBody');
+  if (body) body.querySelectorAll('input[data-step]').forEach((b) => { b.checked = false; });
+  const keys = new Set();
+  c.steps.forEach((s) => (s.subs || []).forEach((k) => keys.add(k)));
+  keys.forEach((k) => { subs[k] = newSub(); });
+  updateCheckProgress(c);
+  updateSubTimers();
+  toast('Чек-лист сброшен');
+}
+
+function updateCheckProgress(c) {
+  const el = $('checkProgress');
+  const body = $('checkBody');
+  if (!el || !body) return;
+  const boxes = body.querySelectorAll('input[data-step]');
+  const done = Array.from(boxes).filter((b) => b.checked).length;
+  el.textContent = `${c.title}: готово ${done} из ${boxes.length}`;
 }
 
 /* ------------------------------ selection -------------------------------- */
@@ -893,6 +1911,7 @@ function setActive(i) {
 }
 
 function moveActive(delta) {
+  if (panelOpen()) return;
   if (!historyView.hidden) {
     histScroll.scrollBy({ top: delta * 90, behavior: 'auto' });
     return;
@@ -914,6 +1933,7 @@ function openActive() {
     return;
   }
   if (!docView.hidden) return;
+  if (panelOpen()) return;
   if (query.trim()) {
     const r = results[active];
     if (!r) return;
@@ -928,13 +1948,42 @@ function openActive() {
 
 /* ---------------------------------- doc ---------------------------------- */
 
+const TOOL_PANELS = ['calcView', 'timerView', 'checkView', 'mirandaView'];
+
+function hidePanels() {
+  for (const id of TOOL_PANELS) {
+    const el = $(id);
+    if (el) el.hidden = true;
+  }
+}
+
+function panelOpen() {
+  return TOOL_PANELS.some((id) => {
+    const el = $(id);
+    return el && !el.hidden;
+  });
+}
+
+function showPanel(name) {
+  hidePanels();
+  welcome.hidden = true;
+  docView.hidden = true;
+  historyView.hidden = true;
+  wikiView.hidden = true;
+  const el = $(name + 'View');
+  if (el) el.hidden = false;
+  if (typeof resetDocFind === 'function') resetDocFind();
+}
+
 function showWelcome() {
+  hidePanels();
   welcome.hidden = false;
   docView.hidden = true;
   historyView.hidden = true;
   wikiView.hidden = true;
   inLawBtn.hidden = true;
   currentDoc = null;
+  if (typeof resetDocFind === 'function') resetDocFind();
 }
 
 function decorateNotes(root) {
@@ -955,11 +2004,47 @@ function decorateNotes(root) {
   });
 }
 
+function docMetaCard(docLike, article) {
+  if (!docLike) return '';
+  const badge = docBadge(docLike);
+  const typeLabel = docLike.codeLabel || badge.label || kindOf(docLike.title || '');
+  const revised = docLike.revisedAt || docLike.date || '';
+  const published = docLike.publishedAt || docLike.date || '';
+  const changed = Boolean(docLike.changed || (revised && published && revised !== published));
+  const articlesCount = docLike.articlesCount != null ? docLike.articlesCount : docLike.articles ? docLike.articles.length : null;
+  const item = (label, value, cls = '') =>
+    value ? `<div class="meta-item"><span class="meta-label">${escHtml(label)}</span><span class="meta-value ${cls}">${value}</span></div>` : '';
+  return `<div class="meta-card">
+    ${item('Тип документа', `<span class="code-badge code-${escHtml(badge.cls)}" title="${escHtml(typeLabel)}">${escHtml(badge.text)}</span> ${escHtml(typeLabel)}`)}
+    ${item(article ? 'Статья' : 'Статей', escHtml(article ? article.num : articlesCount != null ? String(articlesCount) : '—'))}
+    ${item('Статус', escHtml(`${docLike.statusLabel || 'Действует'}${changed ? ' · есть редакции' : ''}`), 'meta-status')}
+    ${item('Редакция', escHtml(fmtDate(revised) || '—'))}
+    ${item('Публикация', escHtml(fmtDate(published) || '—'))}
+    ${item('Автор', escHtml(docLike.author || '—'))}
+    ${item('Источник', docLike.url ? `<a href="#" data-meta-url="${escHtml(docLike.url)}">Тема форума ↗</a>` : '—')}
+  </div>`;
+}
+
+function bindMetaCardLinks() {
+  docBody.querySelectorAll('[data-meta-url]').forEach((a) => {
+    a.addEventListener('click', (e) => {
+      e.preventDefault();
+      api.openUrl(a.dataset.metaUrl);
+    });
+  });
+}
+
 async function openArticle(id, num) {
   const data = await api.getArticle(id, num);
   if (!data) return;
   const { doc, article, html } = data;
-  currentDoc = { id: doc.id, docTitle: doc.title, title: `${doc.title} — Статья ${article.num}`, url: doc.url, article };
+  currentDoc = {
+    id: doc.id,
+    docTitle: doc.title,
+    title: `${doc.title} — Статья ${article.num}`,
+    url: doc.url,
+    article,
+  };
   inLawBtn.hidden = false;
   docTitle.textContent = article.title || `Статья ${article.num}`;
   const badge = docBadge(doc);
@@ -999,16 +2084,23 @@ async function openArticle(id, num) {
 
   const head = `<div class="art-head">
     <div class="art-badges">
-      <span class="code-badge code-${escHtml(badge.cls)}">${escHtml(badge.text)}</span>
+      <span class="code-badge code-${escHtml(badge.cls)}" title="${escHtml(badge.label || badge.text)}">${escHtml(badge.text)}</span>
       <span class="art-num">Статья ${escHtml(article.num)}</span>
       ${article.tag ? `<span class="art-tag">${escHtml(article.tag)}</span>` : ''}
+      ${['УК', 'ДК', 'АК'].includes(doc.code) ? `<button id="calcArtBtn" class="ghost small${inCalc(doc.id, article.num) ? ' in' : ''}" type="button" title="Отметить статью для калькулятора наказания">${inCalc(doc.id, article.num) ? '✓ В калькуляторе' : '+ Калькулятор'}</button>` : ''}
     </div>
     ${article.chapter ? `<div class="art-chapter">${escHtml(article.chapter)}</div>` : ''}
     ${blocks.length ? `<div class="art-blocks">${blocks.join('')}</div>` : ''}
   </div>`;
 
-  docBody.innerHTML = head + (html ? `<div class="art-text markdown">${html}</div>` : '');
+  docBody.innerHTML = head + docMetaCard(doc, article) + (html ? `<div class="art-text markdown">${html}</div>` : '');
+  hidePanels();
+  bindMetaCardLinks();
   decorateNotes(docBody);
+  const calcArtBtn = $('calcArtBtn');
+  if (calcArtBtn) {
+    calcArtBtn.addEventListener('click', () => toggleCalc(entryFromArticle(doc, article)));
+  }
   docScroll.scrollTop = 0;
   welcome.hidden = true;
   historyView.hidden = true;
@@ -1016,8 +2108,9 @@ async function openArticle(id, num) {
   docView.hidden = false;
   await new Promise((r) => requestAnimationFrame(r));
 
-  const tokens = queryTokens(query);
-  if (tokens.length) highlight(docBody, tokens);
+  const hl = query.trim() && searchHighlight ? searchHighlight : { tokens: queryTokens(query), phrases: [] };
+  if ((hl.tokens && hl.tokens.length) || (hl.phrases && hl.phrases.length)) highlight(docBody, hl.tokens || [], hl.phrases || []);
+  resetDocFind();
   qInput.focus();
 }
 
@@ -1039,7 +2132,9 @@ async function openDoc(id, article) {
     e.preventDefault();
     api.openUrl(doc.url);
   });
-  docBody.innerHTML = doc.articles && doc.articles.length ? lawDocHtml(doc) : doc.html;
+  docBody.innerHTML = docMetaCard(doc) + (doc.articles && doc.articles.length ? lawDocHtml(doc) : doc.html);
+  hidePanels();
+  bindMetaCardLinks();
   decorateNotes(docBody);
   docScroll.scrollTop = 0;
   welcome.hidden = true;
@@ -1048,9 +2143,10 @@ async function openDoc(id, article) {
   docView.hidden = false;
   await new Promise((r) => requestAnimationFrame(r));
 
-  const tokens = queryTokens(query);
+  const hl = query.trim() && searchHighlight ? searchHighlight : { tokens: queryTokens(query), phrases: [] };
   let marks = 0;
-  if (tokens.length) marks = highlight(docBody, tokens);
+  if ((hl.tokens && hl.tokens.length) || (hl.phrases && hl.phrases.length)) marks = highlight(docBody, hl.tokens || [], hl.phrases || []);
+  resetDocFind();
 
   if (article) {
     const target = jumpToArticle(docBody, article);
@@ -1062,9 +2158,17 @@ async function openDoc(id, article) {
   qInput.focus();
 }
 
-function highlight(root, tokens) {
-  if (!tokens.length) return 0;
-  const re = new RegExp('(?<![\\p{L}\\p{N}])(' + tokens.map(escRe).join('|') + ')', 'giu');
+function highlight(root, tokens, phrases = []) {
+  const parts = [];
+  for (const ph of phrases || []) {
+    const words = String(ph || '').trim().split(/\s+/).filter(Boolean);
+    if (words.length) parts.push(words.map(escRe).join('\\s+'));
+  }
+  for (const t of tokens || []) {
+    if (t) parts.push(escRe(t));
+  }
+  if (!parts.length) return 0;
+  const re = new RegExp('(?<![\\p{L}\\p{N}])(' + parts.join('|') + ')', 'giu');
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
     acceptNode(node) {
       if (!node.nodeValue || !node.nodeValue.trim()) return NodeFilter.FILTER_REJECT;
@@ -1099,6 +2203,118 @@ function highlight(root, tokens) {
   }
   return count;
 }
+
+function clearMarks(root) {
+  root.querySelectorAll('mark').forEach((m) => m.replaceWith(document.createTextNode(m.textContent || '')));
+  root.normalize();
+}
+
+function variantTokensForFind(t) {
+  const token = normalizeText(t);
+  const groups = [
+    [/^задержан/, ['задержан']],
+    [/^обыск/, ['обыск']],
+    [/^свидетел/, ['свидетел', 'очевид']],
+    [/^очевид/, ['очевид', 'свидетел']],
+    [/^(репорт|рапорт|жалоб|обращен)/, ['репорт', 'рапорт', 'жалоб', 'обращен']],
+    [/^ордер/, ['ордер', 'постановлен']],
+  ];
+  for (const [reTest, vars] of groups) {
+    if (reTest.test(token)) return [...new Set([token, ...vars])];
+  }
+  let stem = token;
+  const endings = ['иями', 'ями', 'ыми', 'ими', 'ения', 'ания', 'ого', 'его', 'ому', 'ему', 'ах', 'ях', 'ов', 'ев', 'ам', 'ям', 'ть', 'ти', 'ии', 'ию', 'ия', 'ие', 'ая', 'яя', 'ое', 'ее', 'ый', 'ий', 'ой', 'а', 'я', 'у', 'ю', 'е', 'и', 'о'];
+  if (token.length >= 6) {
+    for (const e of endings) {
+      if (token.endsWith(e) && token.length - e.length >= 4) {
+        stem = token.slice(0, -e.length);
+        break;
+      }
+    }
+  }
+  return stem && stem !== token ? [token, stem] : [token];
+}
+
+function findTokens(q) {
+  const raw = normalizeText(q);
+  const phrases = [...raw.matchAll(/"([^"]+)"/g)].map((m) => m[1].trim()).filter(Boolean);
+  const rest = raw.replace(/"[^"]+"/g, ' - ');
+  let tokens = (rest.match(/[\p{L}\p{N}]+/gu) || []).filter((t) => t.length >= 2 && t !== '-');
+  tokens = tokens.flatMap((t) => variantTokensForFind(t));
+  return { tokens: [...new Set(tokens)], phrases };
+}
+
+function resetDocFind() {
+  const input = $('docFindInput');
+  if (input) input.value = '';
+  const count = $('docFindCount');
+  if (count) count.textContent = '';
+  docFindMarks = [];
+  docFindIndex = 0;
+}
+
+function updateDocFindCount() {
+  const count = $('docFindCount');
+  if (!count) return;
+  count.textContent = docFindMarks.length ? `${docFindIndex + 1} / ${docFindMarks.length}` : docFindMarks.length === 0 && $('docFindInput')?.value.trim() ? '0' : '';
+}
+
+function scrollToDocFind() {
+  docFindMarks.forEach((m) => m.classList.remove('find-current', 'flash'));
+  const el = docFindMarks[docFindIndex];
+  if (!el) return;
+  el.classList.add('find-current');
+  el.scrollIntoView({ block: 'center' });
+}
+
+function stepDocFind(dir) {
+  if (!docFindMarks.length) return;
+  docFindIndex = (docFindIndex + dir + docFindMarks.length) % docFindMarks.length;
+  updateDocFindCount();
+  scrollToDocFind();
+}
+
+function applyDocFind() {
+  clearMarks(docBody);
+  docFindMarks = [];
+  docFindIndex = 0;
+  const q = $('docFindInput')?.value.trim() || '';
+  if (!q) {
+    updateDocFindCount();
+    return;
+  }
+  const { tokens, phrases } = findTokens(q);
+  highlight(docBody, tokens, phrases);
+  docFindMarks = [...docBody.querySelectorAll('mark')];
+  updateDocFindCount();
+  scrollToDocFind();
+}
+
+let docFindDebounce = null;
+$('docFindInput')?.addEventListener('input', () => {
+  clearTimeout(docFindDebounce);
+  docFindDebounce = setTimeout(applyDocFind, 120);
+});
+$('docFindInput')?.addEventListener('keydown', (e) => {
+  e.stopPropagation();
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    stepDocFind(e.shiftKey ? -1 : 1);
+  } else if (e.key === 'ArrowDown') {
+    e.preventDefault();
+    stepDocFind(1);
+  } else if (e.key === 'ArrowUp') {
+    e.preventDefault();
+    stepDocFind(-1);
+  } else if (e.key === 'Escape') {
+    e.preventDefault();
+    $('docFindInput').value = '';
+    applyDocFind();
+    $('docFindInput').blur();
+  }
+});
+$('docFindPrev')?.addEventListener('click', () => stepDocFind(-1));
+$('docFindNext')?.addEventListener('click', () => stepDocFind(1));
 
 function jumpToArticle(root, article) {
   const direct = root.querySelector(`[data-num="${String(article).replace(/"/g, '')}"]`);
@@ -1163,6 +2379,7 @@ function backToList() {
 
 function openSettings() {
   settingsPop.hidden = false;
+  $('settingsBtn')?.setAttribute('aria-expanded', 'true');
   hotkeyInput.value = SETTINGS.hotkey;
   hotkeyError.hidden = true;
   pinCheck.checked = SETTINGS.pinOnBlur;
@@ -1247,6 +2464,7 @@ async function downloadAppUpdate() {
 
 function closeSettings() {
   settingsPop.hidden = true;
+  $('settingsBtn')?.setAttribute('aria-expanded', 'false');
 }
 
 function keyToAccel(e) {
@@ -1306,14 +2524,14 @@ hotkeyInput.addEventListener('keydown', (e) => {
 pinCheck.addEventListener('change', () => {
   api.setSettings({ pinOnBlur: pinCheck.checked }).then((res) => {
     SETTINGS = res.settings;
-    pinBtn.classList.toggle('active', SETTINGS.pinOnBlur);
+    pinBtn.classList.toggle('active', SETTINGS.pinOnBlur); setPinPressed(SETTINGS.pinOnBlur);
   });
 });
 
 pinBtn.addEventListener('click', () => {
   api.setSettings({ pinOnBlur: !SETTINGS.pinOnBlur }).then((res) => {
     SETTINGS = res.settings;
-    pinBtn.classList.toggle('active', SETTINGS.pinOnBlur);
+    pinBtn.classList.toggle('active', SETTINGS.pinOnBlur); setPinPressed(SETTINGS.pinOnBlur);
     pinCheck.checked = SETTINGS.pinOnBlur;
     toast(SETTINGS.pinOnBlur ? 'Оверлей закреплён' : 'Оверлей скрывается при потере фокуса');
   });
@@ -1344,6 +2562,8 @@ qInput.addEventListener('keydown', (e) => {
       qInput.value = '';
       $('clearBtn').hidden = true;
       doSearch('');
+    } else if (panelOpen()) {
+      backToList();
     } else {
       api.hide();
     }
@@ -1357,14 +2577,148 @@ $('clearBtn').addEventListener('click', () => {
   qInput.focus();
 });
 
-document.querySelectorAll('#exampleChips button').forEach((b) => {
-  b.addEventListener('click', () => {
-    qInput.value = b.dataset.q;
-    $('clearBtn').hidden = false;
-    doSearch(b.dataset.q);
-    qInput.focus();
-  });
+/* Чипсы рендерятся динамически (история + дефолтные) — делегирование на контейнер. */
+$('exampleChips')?.addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-q]');
+  if (!b) return;
+  const q = b.dataset.q || '';
+  qInput.value = q;
+  $('clearBtn').hidden = false;
+  recordQuery(q);
+  doSearch(q);
+  qInput.focus();
 });
+
+/* Кнопка «+» в просмотре документа (без поиска): статьи УК/ДК/АК сразу в калькулятор. */
+docBody.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-calc-doc]');
+  if (!b) return;
+  e.stopPropagation();
+  const art = currentDoc && currentDoc.articles ? currentDoc.articles.find((a) => String(a.num) === b.dataset.calcNum) : null;
+  if (art && currentDoc) toggleCalc(entryFromArticle(currentDoc, art));
+});
+
+/* Чек-листы открываются из таймера (шапка справа сверху — только калькулятор и таймер). */
+$('timerCheckDetain')?.addEventListener('click', () => openCheck('detain'));
+$('timerCheckSearch')?.addEventListener('click', () => openCheck('search'));
+
+/* Шапка: калькулятор и таймер. */
+$('calcBtn')?.addEventListener('click', openCalc);
+$('timerBtn')?.addEventListener('click', openTimer);
+$('calcBack')?.addEventListener('click', backToList);
+$('timerBack')?.addEventListener('click', backToList);
+$('checkBack')?.addEventListener('click', backToList);
+$('mirandaBack')?.addEventListener('click', backToList);
+$('timerMiranda')?.addEventListener('click', openMiranda);
+$('mirandaCopy')?.addEventListener('click', async () => {
+  const t = ($('mirandaBody') && $('mirandaBody').innerText) || '';
+  if (await copyText(t)) toast('Права задержанного скопированы');
+});
+$('calcReset')?.addEventListener('click', resetCalc);
+$('calcCopy')?.addEventListener('click', async () => {
+  const line = protocolLine();
+  if (!line) {
+    toast('Калькулятор пуст — отметьте статьи УК кнопкой «+»');
+    return;
+  }
+  if (await copyText(line)) toast('Строка для протокола скопирована');
+});
+
+/* Калькулятор: делегирование на контейнер тела панели. */
+$('calcBody')?.addEventListener('click', async (e) => {
+  const searchBtn = e.target.closest('[data-calc-search]');
+  if (searchBtn) {
+    const q = searchBtn.dataset.calcSearch;
+    qInput.value = q;
+    $('clearBtn').hidden = false;
+    recordQuery(q);
+    doSearch(q);
+    return;
+  }
+  const rem = e.target.closest('[data-calc-remove]');
+  if (rem) {
+    const entry = calcItems[Number(rem.dataset.calcRemove)];
+    if (entry) toggleCalc(entry);
+    return;
+  }
+  if (e.target.closest('#calcClear')) {
+    resetCalc();
+    return;
+  }
+  if (e.target.closest('#calcCopyBtn')) {
+    if (await copyText(protocolLine())) toast('Строка для протокола скопирована');
+  }
+});
+$('calcBody')?.addEventListener('change', (e) => {
+  const mit = e.target.closest('[data-mit]');
+  if (mit) {
+    calcFlags.mit = calcFlags.mit || {};
+    calcFlags.mit[mit.dataset.mit] = mit.checked;
+    saveCalcFlags();
+    renderCalc();
+    return;
+  }
+  if (e.target.id === 'calcRec') {
+    calcFlags.rec = e.target.checked;
+    saveCalcFlags();
+    renderCalc();
+    return;
+  }
+  if (e.target.id === 'calcMitPct') {
+    calcFlags.mitPct = Number(e.target.value);
+    saveCalcFlags();
+    renderCalc();
+    return;
+  }
+  if (e.target.id === 'calcRecPct') {
+    calcFlags.recPct = Number(e.target.value);
+    saveCalcFlags();
+    renderCalc();
+  }
+});
+
+/* Таймер: кнопки внутри тела панели. */
+$('timerBody')?.addEventListener('click', (e) => {
+  if (onSubClick(e)) return;
+  if (e.target.closest('#timerToggle')) setTimerRunning(!timerRunning);
+  if (e.target.closest('#timerReset')) resetTimer();
+});
+$('checkReset')?.addEventListener('click', resetCheck);
+
+/* Чек-листы: прогресс и ссылки на статьи ПК. */
+$('checkBody')?.addEventListener('change', (e) => {
+  if (!e.target.matches('input[data-step]')) return;
+  const kind = $('checkTitle').textContent.includes('обыск') ? 'search' : 'detain';
+  updateCheckProgress(CHECKS[kind]);
+});
+$('checkBody')?.addEventListener('click', async (e) => {
+  if (onSubClick(e)) return;
+  const link = e.target.closest('[data-check-num]');
+  if (!link) return;
+  if (link.dataset.checkMiranda) {
+    openMiranda();
+    return;
+  }
+  if (link.dataset.checkTimer) {
+    openTimer();
+    return;
+  }
+  const pc = findDocByPin('ПК');
+  if (pc) openArticle(pc.id, link.dataset.checkNum);
+});
+
+/* Фильтры по типу/статусу (дублируются операторами type:/status: в запросе). */
+function handleFilterChange() {
+  typeFilter = $('typeFilter')?.value || 'all';
+  statusFilter = $('statusFilter')?.value || 'all';
+  const legalTypes = ['code', 'law', 'provision', 'constitution'];
+  if (typeFilter === 'rules' && mode !== 'rules') { setTab('rules'); return; }
+  if (legalTypes.includes(typeFilter) && ['rules', 'history', 'wiki'].includes(mode)) { setTab('laws'); return; }
+  if (query.trim()) doSearch(query);
+  else if (mode !== 'history' && mode !== 'wiki') renderBrowse();
+}
+$('typeFilter')?.addEventListener('change', handleFilterChange);
+$('statusFilter')?.addEventListener('change', handleFilterChange);
 
 $('backBtn').addEventListener('click', backToList);
 $('closeBtn').addEventListener('click', () => api.hide());
@@ -1383,6 +2737,17 @@ $('appDownloadBtn').addEventListener('click', downloadAppUpdate);
 $('autoUpdateCheck').addEventListener('change', (e) => {
   SETTINGS.checkUpdates = e.target.checked;
   api.setSettings({ checkUpdates: e.target.checked }).then((res) => { SETTINGS = res.settings; });
+});
+
+/* Роль-пресет: чипсы, закреплённые документы и вкладка по умолчанию. */
+$('roleSelect')?.addEventListener('change', (e) => {
+  const role = e.target.value || '';
+  api.setSettings({ role }).then((res) => {
+    SETTINGS = res.settings;
+    applyRole(SETTINGS.role, true);
+    const preset = rolePreset();
+    toast(preset ? `Роль: ${preset.label} — чипсы и закреплённые документы обновлены` : 'Роль отключена');
+  });
 });
 $('histBack').addEventListener('click', backFromHistory);
 $('histGithub').addEventListener('click', () => {
@@ -1454,6 +2819,10 @@ document.addEventListener('keydown', (e) => {
       setTab('laws');
       return;
     }
+    if (panelOpen()) {
+      backToList();
+      return;
+    }
     if (!docView.hidden) {
       backToList();
       return;
@@ -1464,8 +2833,14 @@ document.addEventListener('keydown', (e) => {
   }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
     e.preventDefault();
-    qInput.focus();
-    qInput.select();
+    const docFind = $('docFindInput');
+    if (!docView.hidden && docFind) {
+      docFind.focus();
+      docFind.select();
+    } else {
+      qInput.focus();
+      qInput.select();
+    }
     return;
   }
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -1503,10 +2878,12 @@ api.onSettings((s) => {
   SETTINGS = s;
   setHotkeyLabels();
   applyAppearance();
-  pinBtn.classList.toggle('active', s.pinOnBlur);
+  pinBtn.classList.toggle('active', s.pinOnBlur); setPinPressed(s.pinOnBlur);
   pinCheck.checked = s.pinOnBlur;
   const auc = $('autoUpdateCheck');
   if (auc) auc.checked = s.checkUpdates !== false;
+  const rs = $('roleSelect');
+  if (rs) rs.value = s.role || '';
 });
 
 if (api.onAppUpdateAvailable) {
@@ -1528,13 +2905,19 @@ async function init() {
   SETTINGS = state.settings || SETTINGS;
   setHotkeyLabels();
   applyAppearance();
-  pinBtn.classList.toggle('active', SETTINGS.pinOnBlur);
+  pinBtn.classList.toggle('active', SETTINGS.pinOnBlur); setPinPressed(SETTINGS.pinOnBlur);
   pinCheck.checked = SETTINGS.pinOnBlur;
   const aucInit = $('autoUpdateCheck');
   if (aucInit) aucInit.checked = SETTINGS.checkUpdates !== false;
+  const roleSel = $('roleSelect');
+  if (roleSel) roleSel.value = SETTINGS.role || '';
+  const rp = rolePreset();
+  if (rp && rp.tab) mode = rp.tab;
   setStatus();
   loadAuthor();
+  updateCalcBadge();
   applyTabUi();
+  renderWelcomeChips();
   renderBrowse();
   qInput.focus();
 }
