@@ -1585,6 +1585,14 @@ function renderCalcPunish(body) {
 
   body.innerHTML = `
     <div class="calc-items">${itemRows}</div>
+    <div class="calc-totals">
+      ${t.hasSentence || t.hasTerm ? `<div class="calc-total"><span class="calc-total-label">Суммарный срок</span><b>${t.hasSentence ? fmtSentence(t.sentMin) + (t.sentMin !== t.sentMax ? ' – ' + fmtSentence(t.sentMax) : '') : '—'}</b>${t.hasTerm ? `<span class="calc-total-sub">≈ ${Math.round(t.termMin)}${t.termMin !== t.termMax ? '–' + Math.round(t.termMax) : ''} мин реального времени</span>` : ''}</div>` : ''}
+      ${t.hasFine ? `<div class="calc-total"><span class="calc-total-label">Суммарный штраф</span><b>${t.fineMin === t.fineMax ? fmtMoney(Math.round(t.fineMin)) : fmtMoney(Math.round(t.fineMin)) + ' – ' + fmtMoney(Math.round(t.fineMax))}</b>${['УК', 'ДК', 'АК'].filter((c) => t.byCode[c] && t.byCode[c].hasFine).length > 1 ? `<span class="calc-total-sub">${['УК', 'ДК', 'АК'].filter((c) => t.byCode[c] && t.byCode[c].hasFine).map((c) => `${c} ${t.byCode[c].fMin * t.factor === t.byCode[c].fMax * t.factor ? fmtMoney(Math.round(t.byCode[c].fMin * t.factor)) : fmtMoney(Math.round(t.byCode[c].fMin * t.factor)) + '–' + fmtMoney(Math.round(t.byCode[c].fMax * t.factor))}`).join(' · ')}</span>` : ''}</div>` : ''}
+      ${t.maxStars ? `<div class="calc-total"><span class="calc-total-label">Запрет на госслужбу</span><b>${escHtml(starsText(t.maxStars))} ${t.banYears} лет</b><span class="calc-total-sub">по самой тяжёлой статье</span></div>` : ''}
+      ${t.factor !== 1 ? `<div class="calc-total"><span class="calc-total-label">Коэффициент</span><b>× ${t.factor.toFixed(2)}</b><span class="calc-total-sub">смягчающие / рецидив</span></div>` : ''}
+    </div>
+    <div class="calc-protocol-label">Строка для протокола</div>
+    <pre class="calc-protocol" id="calcProtocol">${escHtml(protocolLine())}</pre>
     <div class="calc-controls">
       <div class="calc-group">
         <div class="calc-group-title">Смягчающие обстоятельства <span>(АК, ст. 3.3)</span></div>
@@ -1601,15 +1609,7 @@ function renderCalcPunish(body) {
         </label>
         <p class="calc-note">В УК числовых коэффициентов за смягчающие и рецидив нет (ст. 4.3 — только их учёт при назначении). Проценты здесь — настройка под практику сервера; по умолчанию ничего не применяется.</p>
       </div>
-    </div>
-    <div class="calc-totals">
-      ${t.hasSentence || t.hasTerm ? `<div class="calc-total"><span class="calc-total-label">Суммарный срок</span><b>${t.hasSentence ? fmtSentence(t.sentMin) + (t.sentMin !== t.sentMax ? ' – ' + fmtSentence(t.sentMax) : '') : '—'}</b>${t.hasTerm ? `<span class="calc-total-sub">≈ ${Math.round(t.termMin)}${t.termMin !== t.termMax ? '–' + Math.round(t.termMax) : ''} мин реального времени</span>` : ''}</div>` : ''}
-      ${t.hasFine ? `<div class="calc-total"><span class="calc-total-label">Суммарный штраф</span><b>${t.fineMin === t.fineMax ? fmtMoney(Math.round(t.fineMin)) : fmtMoney(Math.round(t.fineMin)) + ' – ' + fmtMoney(Math.round(t.fineMax))}</b>${['УК', 'ДК', 'АК'].filter((c) => t.byCode[c] && t.byCode[c].hasFine).length > 1 ? `<span class="calc-total-sub">${['УК', 'ДК', 'АК'].filter((c) => t.byCode[c] && t.byCode[c].hasFine).map((c) => `${c} ${t.byCode[c].fMin * t.factor === t.byCode[c].fMax * t.factor ? fmtMoney(Math.round(t.byCode[c].fMin * t.factor)) : fmtMoney(Math.round(t.byCode[c].fMin * t.factor)) + '–' + fmtMoney(Math.round(t.byCode[c].fMax * t.factor))}`).join(' · ')}</span>` : ''}</div>` : ''}
-      ${t.maxStars ? `<div class="calc-total"><span class="calc-total-label">Запрет на госслужбу</span><b>${escHtml(starsText(t.maxStars))} ${t.banYears} лет</b><span class="calc-total-sub">по самой тяжёлой статье</span></div>` : ''}
-      ${t.factor !== 1 ? `<div class="calc-total"><span class="calc-total-label">Коэффициент</span><b>× ${t.factor.toFixed(2)}</b><span class="calc-total-sub">смягчающие / рецидив</span></div>` : ''}
-    </div>
-    <div class="calc-protocol-label">Строка для протокола</div>
-    <pre class="calc-protocol" id="calcProtocol">${escHtml(protocolLine())}</pre>`;
+    </div>`;
 }
 
 function renderCalcAdmin(body) {
