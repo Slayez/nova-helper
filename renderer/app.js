@@ -837,6 +837,12 @@ function starsText(n) {
 }
 
 const BAN_YEARS = [0, 5, 10, 15, 20, 27];
+const BAN_DAYS = [0, 5, 10, 15, 20, 27];
+function banText(stars, days) {
+  const y = BAN_YEARS[stars] || '—';
+  const d = days || BAN_DAYS[stars] || 0;
+  return d ? `${y} лет (${d} дн.)` : `${y} лет`;
+}
 
 function clipLine(s, max = 58) {
   const t = String(s || '').replace(/\s+/g, ' ').trim();
@@ -849,7 +855,7 @@ function penChips(r) {
   puns.forEach((p) => chips.push(`<span class="pen-chip">${escHtml(clipLine(p, 64))}</span>`));
   if (r.fine && !(r.punishment || '').includes(r.fine)) chips.push(`<span class="pen-chip fine">${escHtml(r.fine)}</span>`);
   if (r.term) chips.push(`<span class="pen-chip term">≈ ${escHtml(r.term.text)}</span>`);
-  if (r.stars) chips.push(`<span class="pen-chip ban">${escHtml(starsText(r.stars))} запрет ${BAN_YEARS[r.stars] || '—'} лет</span>`);
+  if (r.stars) chips.push(`<span class="pen-chip ban">${escHtml(starsText(r.stars))} запрет ${banText(r.stars, r.banDays)}</span>`);
   return chips.length ? `<div class="res-pen">${chips.join('')}</div>` : '';
 }
 
@@ -947,7 +953,7 @@ function renderResults(res) {
     card.dataset.i = String(i);
     card.style.setProperty('--i', String(Math.min(i, 8)));
     const artBit = r.num ? `<span class="res-num">ст. ${escHtml(r.num)}</span>` : '';
-    const starBit = r.stars ? `<span class="res-stars" title="${r.stars} звёзд · запрет на госслужбу ${BAN_YEARS[r.stars] || '—'} лет (${r.banDays || 0} дн.)">${escHtml(starsText(r.stars))}</span>` : '';
+    const starBit = r.stars ? `<span class="res-stars" title="${r.stars} звёзд · запрет на госслужбу ${BAN_YEARS[r.stars] || '—'} лет (${r.banDays || BAN_DAYS[r.stars] || 0} дн.)">${escHtml(starsText(r.stars))}</span>` : '';
     const snipKey = normalizeText(r.snippet || '').replace(/[^a-zа-я0-9]/g, '').slice(0, 34);
     const titleKey = normalizeText(r.title || '').replace(/[^a-zа-я0-9]/g, '').slice(0, 34);
     const punKey = normalizeText(r.punishment || '').replace(/[^a-zа-я0-9]/g, '').slice(0, 40);
@@ -1239,6 +1245,7 @@ function calcTotals() {
     hasFine,
     maxStars,
     banYears: BAN_YEARS[maxStars] || 0,
+    banDays: BAN_DAYS[maxStars] || 0,
     byCode,
   };
 }
@@ -1541,7 +1548,7 @@ function calcItemRow({ e, i }) {
         ${e.punishment || (e.punishments || []).length ? `<span>${escHtml(clipLine((e.punishments || []).join('; ') || e.punishment, 110))}</span>` : ''}
         ${tm ? `<span class="pen-chip term">≈ ${tm.min === tm.max ? tm.min : tm.min + '–' + tm.max} мин</span>` : ''}
         ${fr ? `<span class="pen-chip fine">штраф ${fr.min === fr.max ? fmtMoney(fr.min) : fmtMoney(fr.min) + '–' + fmtMoney(fr.max)}</span>` : ''}
-        ${e.stars ? `<span class="pen-chip ban">${escHtml(starsText(e.stars))} запрет ${BAN_YEARS[e.stars] || '—'} лет</span>` : ''}
+        ${e.stars ? `<span class="pen-chip ban">${escHtml(starsText(e.stars))} запрет ${banText(e.stars, e.banDays)}</span>` : ''}
       </div>
     </div>
     <button class="ghost icon calc-remove" data-calc-remove="${i}" title="Убрать из калькулятора" aria-label="Убрать ст. ${escHtml(e.num)} из калькулятора">✕</button>
@@ -1588,7 +1595,7 @@ function renderCalcPunish(body) {
     <div class="calc-totals">
       ${t.hasSentence || t.hasTerm ? `<div class="calc-total"><span class="calc-total-label">Суммарный срок</span><b>${t.hasSentence ? fmtSentence(t.sentMin) + (t.sentMin !== t.sentMax ? ' – ' + fmtSentence(t.sentMax) : '') : '—'}</b>${t.hasTerm ? `<span class="calc-total-sub">≈ ${Math.round(t.termMin)}${t.termMin !== t.termMax ? '–' + Math.round(t.termMax) : ''} мин реального времени</span>` : ''}</div>` : ''}
       ${t.hasFine ? `<div class="calc-total"><span class="calc-total-label">Суммарный штраф</span><b>${t.fineMin === t.fineMax ? fmtMoney(Math.round(t.fineMin)) : fmtMoney(Math.round(t.fineMin)) + ' – ' + fmtMoney(Math.round(t.fineMax))}</b>${['УК', 'ДК', 'АК'].filter((c) => t.byCode[c] && t.byCode[c].hasFine).length > 1 ? `<span class="calc-total-sub">${['УК', 'ДК', 'АК'].filter((c) => t.byCode[c] && t.byCode[c].hasFine).map((c) => `${c} ${t.byCode[c].fMin * t.factor === t.byCode[c].fMax * t.factor ? fmtMoney(Math.round(t.byCode[c].fMin * t.factor)) : fmtMoney(Math.round(t.byCode[c].fMin * t.factor)) + '–' + fmtMoney(Math.round(t.byCode[c].fMax * t.factor))}`).join(' · ')}</span>` : ''}</div>` : ''}
-      ${t.maxStars ? `<div class="calc-total"><span class="calc-total-label">Запрет на госслужбу</span><b>${escHtml(starsText(t.maxStars))} ${t.banYears} лет</b><span class="calc-total-sub">по самой тяжёлой статье</span></div>` : ''}
+      ${t.maxStars ? `<div class="calc-total"><span class="calc-total-label">Запрет на госслужбу</span><b>${escHtml(starsText(t.maxStars))} ${t.banYears} лет</b><span class="calc-total-sub">${t.banDays ? `${t.banDays} дн. · ` : ''}по самой тяжёлой статье</span></div>` : ''}
       ${t.factor !== 1 ? `<div class="calc-total"><span class="calc-total-label">Коэффициент</span><b>× ${t.factor.toFixed(2)}</b><span class="calc-total-sub">смягчающие / рецидив</span></div>` : ''}
     </div>
     <div class="calc-protocol-label">Строка для протокола</div>
