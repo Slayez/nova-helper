@@ -133,7 +133,7 @@
         <div class="doc-head">
           <div class="doc-head-text">
             <h1 id="calcTitle">Калькулятор наказания</h1>
-            <div class="doc-meta">Отмеченные статьи УК, ДК и АК → срок и штрафы по кодам, готовая строка для протокола</div>
+            <div class="doc-meta">Два калькулятора: «IC · Наказание» — срок и штрафы по УК/ДК/АК, строка для протокола (только во вкладке «Законы»); «OOC · Админка» — команды /jail, /mute, /ban, /warn по пунктам правил (только во вкладке «Правила»)</div>
           </div>
           <div class="doc-actions">
             <button id="calcReset" class="ghost danger" title="Сбросить калькулятор: статьи, смягчающие и рецидив">Сброс</button>
@@ -142,6 +142,10 @@
               <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
             </button>
           </div>
+        </div>
+        <div class="calc-tabs" role="tablist" aria-label="Тип калькулятора">
+          <button id="calcTabPunish" class="calc-tab" type="button" aria-pressed="true" title="IC: срок, штрафы и строка для протокола по статьям УК, ДК и АК (только во вкладке «Законы»)">IC</button>
+          <button id="calcTabAdmin" class="calc-tab" type="button" aria-pressed="false" title="OOC: команды /jail, /mute, /ban, /warn по пунктам правил (только во вкладке «Правила»)">OOC</button>
         </div>
         <div class="doc-scroll" id="calcScroll"><article id="calcBody" class="tool-body"></article></div>
       </div>

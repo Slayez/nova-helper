@@ -881,7 +881,7 @@ function lawArticleCard(doc, a) {
       <span class="code-badge code-${escHtml(badge.cls)}" title="${escHtml(badge.label || badge.text)}">${escHtml(badge.text)}</span>
       <span class="art-num">ст. ${escHtml(num)}</span>
       ${a.stars ? `<span class="res-stars">${escHtml(starsText(a.stars))}</span>` : ''}
-      ${['УК', 'ДК', 'АК'].includes(doc.code) ? `<button class="calc-add" data-calc-key="${escHtml(doc.id + '#' + num)}" data-calc-doc="${escHtml(doc.id)}" data-calc-num="${escHtml(num)}" type="button" title="Отметить ст. ${escHtml(num)} ${escHtml(doc.code)} в калькуляторе наказания" aria-label="Отметить ст. ${escHtml(num)} ${escHtml(doc.code)} в калькуляторе">${inCalc(doc.id, num) ? '✓' : '+'}</button>` : ''}
+      ${(['УК', 'ДК', 'АК'].includes(doc.code) || doc.docType === 'rules') ? `<button class="calc-add" data-calc-key="${escHtml(doc.id + '#' + num)}" data-calc-doc="${escHtml(doc.id)}" data-calc-num="${escHtml(num)}" type="button" title="Отметить ст. ${escHtml(num)} в калькуляторе" aria-label="Отметить ст. ${escHtml(num)} в калькуляторе">${inCalc(doc.id, num) ? '✓' : '+'}</button>` : ''}
     </div>
     <h3 class="law-art-title">${escHtml(title)}</h3>
     ${penChips(a)}
@@ -960,7 +960,7 @@ function renderResults(res) {
         <span class="code-badge code-${escHtml(badge.cls)}" title="${escHtml(badge.label || badge.text)}">${escHtml(badge.text)}</span>
         ${artBit}
         ${starBit}
-        ${r.kind === 'article' && ['УК', 'ДК', 'АК'].includes(r.code) && r.num ? `<button class="calc-add${inCalc(r.docId, r.num) ? ' in' : ''}" data-calc-key="${escHtml(r.docId + '#' + r.num)}" type="button" title="Отметить ст. ${escHtml(r.num)} ${escHtml(r.code)} в калькуляторе наказания" aria-label="Отметить ст. ${escHtml(r.num)} ${escHtml(r.code)} в калькуляторе">${inCalc(r.docId, r.num) ? '✓' : '+'}</button>` : ''}
+        ${r.kind === 'article' && r.num && (['УК', 'ДК', 'АК'].includes(r.code) || r.docType === 'rules') ? `<button class="calc-add${inCalc(r.docId, r.num) ? ' in' : ''}" data-calc-key="${escHtml(r.docId + '#' + r.num)}" type="button" title="Отметить ст. ${escHtml(r.num)} в калькуляторе" aria-label="Отметить ст. ${escHtml(r.num)} в калькуляторе">${inCalc(r.docId, r.num) ? '✓' : '+'}</button>` : ''}
       </div>
       <div class="res-title">${escHtml(r.title)}</div>
       ${penChips(r)}
@@ -1023,6 +1023,44 @@ try {
   const f = JSON.parse(localStorage.getItem(CALC_FLAGS_KEY) || '{}');
   if (f && typeof f === 'object') calcFlags = { ...calcFlags, ...f };
 } catch {}
+
+const ADMIN_KEY = 'nova.calculator.admin.v1';
+let adminState = { cmd: 'jail', staticId: '', term: '', weapon: '1', byOn: false, nick: '', rtOn: false, rtTime: '16:15' };
+try {
+  const a = JSON.parse(localStorage.getItem(ADMIN_KEY) || '{}');
+  if (a && typeof a === 'object') adminState = { ...adminState, ...a };
+} catch {}
+
+function saveAdmin() {
+  try {
+    localStorage.setItem(ADMIN_KEY, JSON.stringify(adminState));
+  } catch {}
+}
+
+/* Короткая подпись правил из названия документа: «Общие правила государственных
+   структур» → ОПГС, «Общие положения сервера» → ОПС (служебные префиксы
+   «Интересно»/«ВАЖНО» и короткие предлоги пропускаются). */
+function rulesLabel(title) {
+  const stop = new Set(['и', 'о', 'об', 'в', 'на', 'по', 'за', 'с', 'к', 'от', 'до', 'для']);
+  const clean = String(title || '')
+    .replace(/^(интересно|важно)\s+/i, '')
+    .replace(/\[.*?\]/g, ' ')
+    .replace(/[^\u0400-\u04FFA-Za-z0-9\s]/g, ' ');
+  const letters = clean
+    .split(/\s+/)
+    .filter(Boolean)
+    .filter((w) => !stop.has(w.toLowerCase()) && /[\u0400-\u04FF]/.test(w[0]))
+    .map((w) => w[0].toUpperCase());
+  return letters.slice(0, 6).join('') || 'ПРВ';
+}
+
+/* Подпись источника для калькулятора: у правил сначала код документа
+   (как на бейдже в поиске), иначе инициалы названия. */
+function calcLabel(code, title) {
+  const c = String(code || '').trim();
+  if (/^[А-ЯA-Z]{2,7}$/.test(c) && c !== 'Закон') return c;
+  return rulesLabel(title);
+}
 
 const MITIGATING = [
   'Раскаяние лица',
@@ -1155,7 +1193,7 @@ function calcTotals() {
   let hasFine = false;
   let maxStars = 0;
   const byCode = {};
-  for (const e of calcItems) {
+  for (const e of calcItems.filter((x) => x.docType !== 'rules')) {
     const code = e.code || 'УК';
     const bc = byCode[code] || (byCode[code] = { fMin: 0, fMax: 0, hasFine: false, tMin: 0, tMax: 0, hasTerm: false, sMin: 0, sMax: 0, hasSentence: false, maxStars: 0 });
     const t = entryTerm(e);
@@ -1210,7 +1248,7 @@ function protocolLine() {
   const codeOrder = ['УК', 'ДК', 'АК'];
   const lines = [];
   for (const code of codeOrder) {
-    const items = calcItems.filter((e) => (e.code || 'УК') === code);
+    const items = calcItems.filter((e) => (e.code || 'УК') === code && e.docType !== 'rules');
     if (!items.length) continue;
     const nums = items.map((e) => e.num).join(' ');
     lines.push(nums + ' ' + code);
@@ -1218,11 +1256,197 @@ function protocolLine() {
   return lines.join('\n');
 }
 
+/* Отмеченные пункты именно правил (УК/ДК/АК в админ-команду не идут). */
+function calcRulesItems() {
+  return calcItems.filter((e) => e.docType === 'rules');
+}
+
+/* Вкладка калькулятора: «punish» — наказание по законам, «admin» — админка по правилам. */
+let calcTab = 'punish';
+try {
+  if (localStorage.getItem('nova.calculator.tab.v1') === 'admin') calcTab = 'admin';
+} catch {}
+function setCalcTab(t) {
+  calcTab = t === 'admin' ? 'admin' : 'punish';
+  try {
+    localStorage.setItem('nova.calculator.tab.v1', calcTab);
+  } catch {}
+}
+function syncCalcHead() {
+  const tp = $('calcTabPunish');
+  const ta = $('calcTabAdmin');
+  if (tp) tp.setAttribute('aria-pressed', String(calcTab !== 'admin'));
+  if (ta) ta.setAttribute('aria-pressed', String(calcTab === 'admin'));
+  const title = $('calcTitle');
+  if (title) title.textContent = calcTab === 'admin' ? 'OOC · Админка и правила' : 'IC · Наказание и протокол';
+  const cp = $('calcCopy');
+  if (cp) cp.hidden = calcTab === 'admin';
+}
+
+/* Причина для админ-команды — только пункты правил: «ОПС 6.2.2 + ОПГС 2.4». */
+function buildReason() {
+  return calcRulesItems()
+    .map((e) => `${e.label || 'ПРВ'} ${e.num}`)
+    .join(' + ');
+}
+
+/* Суммарный диапазон срока по отмеченным пунктам правил:
+   «JAIL от 30 до 90 минут» + «JAIL на 60 минут» → { min: 90, max: 150 }. */
+function suggestRange(cmd) {
+  if (cmd === 'warn') return null;
+  const kw = cmd === 'jail' ? /jail/i : cmd === 'mute' ? /(?:mute|demorgan|мут)/i : /(?:ban|бан)/i;
+  const u = cmd === 'ban' ? '(?:дн|дня|дней|сут)' : '(?:мин|минут|минуты|час|часа|часов)';
+  const rangeRe = new RegExp('(\\d+)\\s*(?:\\s*[-–—]\\s*|\\s+до\\s+)(\\d+)\\s*' + u, 'i');
+  const singleRe = new RegExp('(\\d+)\\s*' + u, 'i');
+  let totMin = 0, totMax = 0, found = false;
+  for (const e of calcRulesItems()) {
+    const text = [e.punishment, ...(e.punishments || [])].filter(Boolean).join('; ');
+    if (!text) continue;
+    const ki = text.search(kw);
+    if (ki < 0) continue;
+    const seg = text.slice(ki);
+    let lo = null, hi = null, unitTxt = '';
+    const rm = seg.match(rangeRe);
+    if (rm) {
+      lo = Number(rm[1]); hi = Number(rm[2]); unitTxt = rm[0];
+    } else {
+      const sm = seg.match(singleRe);
+      if (sm) { lo = hi = Number(sm[1]); unitTxt = sm[0]; }
+    }
+    if (lo == null || !Number.isFinite(lo) || !Number.isFinite(hi)) continue;
+    const mult = cmd !== 'ban' && /час/i.test(unitTxt) ? 60 : 1;
+    totMin += lo * mult;
+    totMax += hi * mult;
+    found = true;
+  }
+  return found ? { min: totMin, max: totMax } : null;
+}
+
+function suggestTerm(cmd) {
+  const r = suggestRange(cmd);
+  return r ? String(r.min) : '';
+}
+
+/* Подсказка под полем срока: суммарные мин/макс по отмеченным пунктам правил. */
+function termHintText(cmd) {
+  const r = suggestRange(cmd);
+  if (!r) return '';
+  const unit = cmd === 'ban' ? 'дней' : 'мин';
+  return r.min === r.max
+    ? `По статьям правил суммарно: ${r.min} ${unit}`
+    : `По статьям правил суммарно: мин ${r.min} · макс ${r.max} (${unit})`;
+}
+
+function adminLine() {
+  const a = adminState;
+  const parts = ['/' + a.cmd];
+  parts.push(String(a.staticId || '').trim() || '___');
+  if (a.cmd !== 'warn') parts.push(String(a.term || '').trim() || '___');
+  if (a.cmd === 'jail') parts.push(a.weapon === '0' ? '0' : '1');
+  let reason = buildReason();
+  if (a.byOn) reason += (reason ? ' ' : '') + '/ by ' + (String(a.nick || '').trim() || '___');
+  if (a.rtOn) reason += (reason ? ' ' : '') + `(r-t ${a.rtTime || '__:__'})`;
+  if (reason) parts.push(reason);
+  return parts.join(' ');
+}
+
+function refreshAdminPreview() {
+  const a = adminState;
+  const pre = $('adminPreview');
+  if (pre) pre.textContent = adminLine();
+  const rs = $('adminReason');
+  if (rs) rs.textContent = buildReason() || '(причина соберётся из отмеченных статей)';
+  const tr = $('adminTermRow');
+  if (tr) tr.hidden = a.cmd === 'warn';
+  const wr = $('adminWeaponRow');
+  if (wr) wr.hidden = a.cmd !== 'jail';
+  const lbl = $('adminTermLabel');
+  if (lbl) lbl.textContent = a.cmd === 'ban' ? 'Срок, дней' : 'Срок, минут';
+  const r = suggestRange(a.cmd);
+  const unit = a.cmd === 'ban' ? 'дней' : 'мин';
+  const minEl = $('adminMinVal');
+  if (minEl) minEl.textContent = r ? String(r.min) : '—';
+  const maxEl = $('adminMaxVal');
+  if (maxEl) maxEl.textContent = r ? String(r.max) : '—';
+  document.querySelectorAll('.term-card-unit').forEach((el) => {
+    el.textContent = r ? unit : 'нет срока в статьях';
+  });
+}
+
+function adminBuilderHtml() {
+  const a = adminState;
+  const cmdOpts = [
+    ['jail', '/jail — тюрьма'],
+    ['mute', '/mute — мут'],
+    ['ban', '/ban — бан'],
+    ['warn', '/warn — варн'],
+  ]
+    .map(([v, t]) => `<option value="${v}"${a.cmd === v ? ' selected' : ''}>${t}</option>`)
+    .join('');
+  const r = suggestRange(a.cmd);
+  const unit = a.cmd === 'ban' ? 'дней' : 'мин';
+  return `
+  <div class="admin-card">
+    <div class="admin-card-title">Команда для админки</div>
+    <div class="admin-row2">
+      <label class="admin-field"><span>Команда</span>
+        <select data-admin="cmd" aria-label="Тип команды">${cmdOpts}</select>
+      </label>
+      <label class="admin-field"><span>Статик игрока</span>
+        <input type="text" data-admin="staticId" value="${escHtml(a.staticId || '')}" placeholder="напр. 12345" autocomplete="off" spellcheck="false" aria-label="Статик игрока">
+      </label>
+    </div>
+    <div id="adminTermRow"${a.cmd === 'warn' ? ' hidden' : ''}>
+      <div class="admin-field-label" id="adminTermLabel">${a.cmd === 'ban' ? 'Срок, дней' : 'Срок, минут'}</div>
+      <div class="term-range">
+        <button type="button" class="term-card" data-admin-suggest="min" title="Подставить минимальный суммарный срок по отмеченным статьям">
+          <span class="term-card-label">Минимум по статьям</span>
+          <b id="adminMinVal">${r ? r.min : '—'}</b>
+          <span class="term-card-unit">${r ? unit : 'нет срока в статьях'}</span>
+        </button>
+        <button type="button" class="term-card" data-admin-suggest="max" title="Подставить максимальный суммарный срок по отмеченным статьям">
+          <span class="term-card-label">Максимум по статьям</span>
+          <b id="adminMaxVal">${r ? r.max : '—'}</b>
+          <span class="term-card-unit">${r ? unit : 'нет срока в статьях'}</span>
+        </button>
+        <label class="admin-field term-own"><span>Свой срок</span>
+          <input type="number" min="0" data-admin="term" value="${escHtml(a.term || '')}" placeholder="${a.cmd === 'ban' ? 'дней' : 'минут'}" aria-label="Свой срок наказания">
+        </label>
+      </div>
+    </div>
+    <label class="admin-field" id="adminWeaponRow"${a.cmd === 'jail' ? '' : ' hidden'}>
+      <span>Изъять оружие</span>
+      <select data-admin="weapon" aria-label="Изъять оружие при /jail: 1 — да, 0 — нет">
+        <option value="1"${a.weapon !== '0' ? ' selected' : ''}>1 — да</option>
+        <option value="0"${a.weapon === '0' ? ' selected' : ''}>0 — нет</option>
+      </select>
+    </label>
+    <div class="admin-postfixes">
+      <label class="check admin-check"><input type="checkbox" data-admin="byOn"${a.byOn ? ' checked' : ''}><span>постфикс «/ by Ник_админа»</span></label>
+      <label class="admin-field"><span>Ник админа</span>
+        <input type="text" data-admin="nick" value="${escHtml(a.nick || '')}" placeholder="Nick_Name" autocomplete="off" spellcheck="false"${a.byOn ? '' : ' disabled'} aria-label="Ник админа для постфикса / by">
+      </label>
+      <label class="check admin-check"><input type="checkbox" data-admin="rtOn"${a.rtOn ? ' checked' : ''}><span>постфикс «(r-t HH:MM)» — по репорт-тикету</span></label>
+      <label class="admin-field"><span>Время нарушения</span>
+        <input type="time" data-admin="rtTime" value="${escHtml(a.rtTime || '16:15')}"${a.rtOn ? '' : ' disabled'} aria-label="Время нарушения для постфикса r-t">
+      </label>
+    </div>
+    <div class="admin-reason" id="adminReason">${escHtml(buildReason() || '(причина соберётся из отмеченных статей)')}</div>
+    <pre class="calc-protocol admin-preview" id="adminPreview">${escHtml(adminLine())}</pre>
+    <div class="calc-actions">
+      <button class="ghost" id="adminCopyBtn" type="button">Копировать команду</button>
+    </div>
+  </div>`;
+}
+
+
 function resetCalc() {
   calcItems = [];
   calcFlags = { mit: {}, rec: false, mitPct: 25, recPct: 25 };
+  adminState = { ...adminState, term: '', byOn: false, rtOn: false };
   saveCalc();
   saveCalcFlags();
+  saveAdmin();
   updateCalcBadge();
   renderCalc();
   toast('Калькулятор сброшен');
@@ -1269,6 +1493,8 @@ function entryFromResult(r) {
     docId: r.docId,
     num: String(r.num),
     code: r.code || 'УК',
+    docType: r.docType || '',
+    label: r.docType === 'rules' ? calcLabel(r.code, r.docTitle || '') : r.code || '',
     title: r.title || '',
     punishment: r.punishment || '',
     punishments: r.punishments || [],
@@ -1284,6 +1510,8 @@ function entryFromArticle(doc, article) {
     docId: doc.id,
     num: String(article.num),
     code: doc.code || 'УК',
+    docType: doc.docType || '',
+    label: doc.docType === 'rules' ? calcLabel(doc.code, doc.title || '') : doc.code || '',
     title: article.title || '',
     punishment: article.punishment || '',
     punishments: article.punishments || [],
@@ -1294,38 +1522,66 @@ function entryFromArticle(doc, article) {
   };
 }
 
+function calcLawIdx() {
+  return calcItems.map((e, i) => ({ e, i })).filter(({ e }) => e.docType !== 'rules');
+}
+
+function calcRulesIdx() {
+  return calcItems.map((e, i) => ({ e, i })).filter(({ e }) => e.docType === 'rules');
+}
+
+function calcItemRow({ e, i }) {
+  const fr = fineRange(e);
+  const tm = entryTerm(e);
+  return `<div class="calc-item">
+    <span class="code-badge code-${escHtml(e.docType === 'rules' ? 'rules' : (e.code || 'ук').toLowerCase())}">${escHtml(e.docType === 'rules' ? (e.label || 'ПРВ') : (e.code || 'УК'))}</span>
+    <div class="calc-item-main">
+      <div class="calc-item-title">ст. ${escHtml(e.num)} — ${escHtml(clipLine(e.title || (e.punishments || []).join(' ') || e.punishment || '', 90))}</div>
+      <div class="calc-item-sub">
+        ${e.punishment || (e.punishments || []).length ? `<span>${escHtml(clipLine((e.punishments || []).join('; ') || e.punishment, 110))}</span>` : ''}
+        ${tm ? `<span class="pen-chip term">≈ ${tm.min === tm.max ? tm.min : tm.min + '–' + tm.max} мин</span>` : ''}
+        ${fr ? `<span class="pen-chip fine">штраф ${fr.min === fr.max ? fmtMoney(fr.min) : fmtMoney(fr.min) + '–' + fmtMoney(fr.max)}</span>` : ''}
+        ${e.stars ? `<span class="pen-chip ban">${escHtml(starsText(e.stars))} запрет ${BAN_YEARS[e.stars] || '—'} лет</span>` : ''}
+      </div>
+    </div>
+    <button class="ghost icon calc-remove" data-calc-remove="${i}" title="Убрать из калькулятора" aria-label="Убрать ст. ${escHtml(e.num)} из калькулятора">✕</button>
+  </div>`;
+}
+
 function renderCalc() {
   const body = $('calcBody');
   if (!body) return;
-  if (!calcItems.length) {
-    body.innerHTML = `<div class="calc-empty">
-      <p><b>Пока пусто.</b> Отметьте статьи УК, ДК и АК кнопкой «<b>+</b>» в результатах поиска, в тексте кодекса или «+ Калькулятор» в карточке статьи — например, найдите <button class="ghost small" data-calc-search="§6.2" type="button">§6.2</button>.</p>
-      <p class="calc-note">Срок считается по пересчёту постранично: 1 год лишения свободы = 30 минут, 1 месяц = 3 минуты. Звёзды статьи дают срок запрета на госслужбу (ст. 4.13 УК), в итог берётся максимальный.</p>
+  syncCalcHead();
+  if (calcTab === 'admin') renderCalcAdmin(body);
+  else renderCalcPunish(body);
+}
+
+function renderCalcPunish(body) {
+  if (mode !== 'laws') {
+    body.innerHTML = `<div class="admin-notice">
+      <b>IC-наказания работают только во вкладке «Законы».</b>
+      <p>Срок, штрафы и строка для протокола считаются по статьям УК, ДК и АК. Пункты правил — в OOC-калькуляторе (он доступен только во вкладке «Правила»).</p>
+      <button class="ghost" type="button" data-calc-goto-laws>Перейти во вкладку «Законы»</button>
     </div>`;
+    return;
+  }
+  const lawIdx = calcLawIdx();
+  if (!lawIdx.length) {
+    body.innerHTML = calcItems.length
+      ? `<div class="calc-empty">
+          <p><b>Здесь только законы.</b> Отмечены пункты правил — они считаются во вкладке «OOC · Админка» (доступна только во вкладке «Правила»).</p>
+        </div>`
+      : `<div class="calc-empty">
+          <p><b>Пока пусто.</b> Отметьте статьи УК, ДК, АК кнопкой «<b>+</b>» в результатах поиска, в тексте кодекса или «+ Калькулятор» в карточке статьи — например, найдите <button class="ghost small" data-calc-search="§6.2" type="button">§6.2</button>.</p>
+          <p class="calc-note">Срок считается по пересчёту: 1 год лишения свободы = 30 минут, 1 месяц = 3 минуты. Звёзды статьи дают срок запрета на госслужбу (ст. 4.13 УК), в итог берётся максимальный.</p>
+          <p class="calc-note">Пункты правил складываются в OOC-калькуляторе — он доступен только во вкладке «Правила».</p>
+        </div>`;
     return;
   }
   const pctOptions = (cur) =>
     [0, 10, 25, 33, 50].map((v) => `<option value="${v}"${v === Number(cur) ? ' selected' : ''}>${v}%</option>`).join('');
   const t = calcTotals();
-  const itemRows = calcItems
-    .map((e, i) => {
-      const fr = fineRange(e);
-      const tm = entryTerm(e);
-      return `<div class="calc-item">
-        <span class="code-badge code-${escHtml((e.code || 'ук').toLowerCase())}">${escHtml(e.code || 'УК')}</span>
-        <div class="calc-item-main">
-          <div class="calc-item-title">ст. ${escHtml(e.num)} — ${escHtml(clipLine(e.title || (e.punishments || []).join(' ') || e.punishment || '', 90))}</div>
-          <div class="calc-item-sub">
-            ${e.punishment || (e.punishments || []).length ? `<span>${escHtml(clipLine((e.punishments || []).join('; ') || e.punishment, 110))}</span>` : ''}
-            ${tm ? `<span class="pen-chip term">≈ ${tm.min === tm.max ? tm.min : tm.min + '–' + tm.max} мин</span>` : ''}
-            ${fr ? `<span class="pen-chip fine">штраф ${fr.min === fr.max ? fmtMoney(fr.min) : fmtMoney(fr.min) + '–' + fmtMoney(fr.max)}</span>` : ''}
-            ${e.stars ? `<span class="pen-chip ban">${escHtml(starsText(e.stars))} запрет ${BAN_YEARS[e.stars] || '—'} лет</span>` : ''}
-          </div>
-        </div>
-        <button class="ghost icon calc-remove" data-calc-remove="${i}" title="Убрать из калькулятора" aria-label="Убрать ст. ${escHtml(e.num)} из калькулятора">✕</button>
-      </div>`;
-    })
-    .join('');
+  const itemRows = lawIdx.map(calcItemRow).join('');
 
   body.innerHTML = `
     <div class="calc-items">${itemRows}</div>
@@ -1353,12 +1609,30 @@ function renderCalc() {
       ${t.factor !== 1 ? `<div class="calc-total"><span class="calc-total-label">Коэффициент</span><b>× ${t.factor.toFixed(2)}</b><span class="calc-total-sub">смягчающие / рецидив</span></div>` : ''}
     </div>
     <div class="calc-protocol-label">Строка для протокола</div>
-    <pre class="calc-protocol" id="calcProtocol">${escHtml(protocolLine())}</pre>
-    <div class="calc-actions">
-      <button class="ghost" id="calcCopyBtn" type="button">Копировать строку</button>
-      <button class="ghost danger" id="calcClear" type="button">Сбросить всё</button>
-    </div>`;
+    <pre class="calc-protocol" id="calcProtocol">${escHtml(protocolLine())}</pre>`;
 }
+
+function renderCalcAdmin(body) {
+  if (mode !== 'rules') {
+    body.innerHTML = `<div class="admin-notice">
+      <b>OOC-админка работает только во вкладке «Правила».</b>
+      <p>Команды /jail, /mute, /ban и /warn строятся по пунктам правил. Законы (УК, ДК, АК) считаются в IC-калькуляторе (только во вкладке «Законы»).</p>
+      <button class="ghost" type="button" data-calc-goto-rules>Перейти во вкладку «Правила»</button>
+    </div>`;
+    return;
+  }
+  const rulesIdx = calcRulesIdx();
+  if (!rulesIdx.length) {
+    body.innerHTML = `<div class="calc-empty">
+      <p><b>Нет отмеченных пунктов правил.</b> Отметьте статьи правил кнопкой «<b>+</b>» в списке правил, в поиске или в тексте документа — причина и срок подставятся сюда автоматически.</p>
+    </div>`;
+    return;
+  }
+  body.innerHTML = `<div class="calc-protocol-label">Отмеченные пункты правил</div>
+    <div class="calc-items rules-mini">${rulesIdx.map(calcItemRow).join('')}</div>
+    ${adminBuilderHtml()}`;
+}
+
 
 function copyText(text) {
   if (!text) return Promise.resolve(false);
@@ -1373,6 +1647,8 @@ function copyText(text) {
 }
 
 function openCalc() {
+  if (mode === 'rules') setCalcTab('admin');
+  else if (mode === 'laws') setCalcTab('punish');
   renderCalc();
   showPanel('calc');
   updateCalcBadge();
@@ -1971,7 +2247,7 @@ async function openArticle(id, num) {
       <span class="code-badge code-${escHtml(badge.cls)}" title="${escHtml(badge.label || badge.text)}">${escHtml(badge.text)}</span>
       <span class="art-num">Статья ${escHtml(article.num)}</span>
       ${article.tag ? `<span class="art-tag">${escHtml(article.tag)}</span>` : ''}
-      ${['УК', 'ДК', 'АК'].includes(doc.code) ? `<button id="calcArtBtn" class="ghost small${inCalc(doc.id, article.num) ? ' in' : ''}" type="button" title="Отметить статью для калькулятора наказания">${inCalc(doc.id, article.num) ? '✓ В калькуляторе' : '+ Калькулятор'}</button>` : ''}
+      ${(['УК', 'ДК', 'АК'].includes(doc.code) || doc.docType === 'rules') ? `<button id="calcArtBtn" class="ghost small${inCalc(doc.id, article.num) ? ' in' : ''}" type="button" title="Отметить статью для калькулятора наказания">${inCalc(doc.id, article.num) ? '✓ В калькуляторе' : '+ Калькулятор'}</button>` : ''}
     </div>
     ${article.chapter ? `<div class="art-chapter">${escHtml(article.chapter)}</div>` : ''}
     ${blocks.length ? `<div class="art-blocks">${blocks.join('')}</div>` : ''}
@@ -2509,12 +2785,24 @@ $('mirandaCopy')?.addEventListener('click', async () => {
 });
 $('calcReset')?.addEventListener('click', resetCalc);
 $('calcCopy')?.addEventListener('click', async () => {
+  if (calcTab === 'admin') {
+    if (await copyText(adminLine())) toast('Команда скопирована');
+    return;
+  }
   const line = protocolLine();
   if (!line) {
     toast('Калькулятор пуст — отметьте статьи УК кнопкой «+»');
     return;
   }
   if (await copyText(line)) toast('Строка для протокола скопирована');
+});
+$('calcTabPunish')?.addEventListener('click', () => {
+  setCalcTab('punish');
+  renderCalc();
+});
+$('calcTabAdmin')?.addEventListener('click', () => {
+  setCalcTab('admin');
+  renderCalc();
 });
 
 /* Калькулятор: делегирование на контейнер тела панели. */
@@ -2528,21 +2816,59 @@ $('calcBody')?.addEventListener('click', async (e) => {
     doSearch(q);
     return;
   }
+  const gotoRules = e.target.closest('[data-calc-goto-rules]');
+  if (gotoRules) {
+    setTab('rules');
+    openCalc();
+    return;
+  }
+  const gotoLaws = e.target.closest('[data-calc-goto-laws]');
+  if (gotoLaws) {
+    setTab('laws');
+    openCalc();
+    return;
+  }
   const rem = e.target.closest('[data-calc-remove]');
   if (rem) {
     const entry = calcItems[Number(rem.dataset.calcRemove)];
     if (entry) toggleCalc(entry);
     return;
   }
-  if (e.target.closest('#calcClear')) {
-    resetCalc();
+  /* сброс и копирование строки — кнопки в шапке панели калькулятора */
+  if (e.target.closest('#adminCopyBtn')) {
+    if (await copyText(adminLine())) toast('Команда скопирована');
     return;
   }
-  if (e.target.closest('#calcCopyBtn')) {
-    if (await copyText(protocolLine())) toast('Строка для протокола скопирована');
+  const sug = e.target.closest('[data-admin-suggest]');
+  if (sug) {
+    const r = suggestRange(adminState.cmd);
+    if (r) {
+      const which = sug.dataset.adminSuggest === 'max' ? 'max' : 'min';
+      adminState.term = String(r[which]);
+      saveAdmin();
+      renderCalc();
+      toast(`Срок подставлен: ${r[which]} ${adminState.cmd === 'ban' ? 'дней' : 'мин'} (${which === 'max' ? 'максимум' : 'минимум'} по статьям${r.min !== r.max ? `, диапазон ${r.min}–${r.max}` : ''})`);
+    } else {
+      toast('Не нашёл срок в наказании отмеченных пунктов');
+    }
   }
 });
 $('calcBody')?.addEventListener('change', (e) => {
+  const adm = e.target.closest('[data-admin]');
+  if (adm) {
+    const key = adm.dataset.admin;
+    if (key === 'byOn' || key === 'rtOn') {
+      adminState[key] = adm.checked;
+      saveAdmin();
+      renderCalc();
+      return;
+    }
+    adminState[key] = adm.value;
+    saveAdmin();
+    /* подсказки мин/макс и видимость рядов обновляет refreshAdminPreview */
+    refreshAdminPreview();
+    return;
+  }
   const mit = e.target.closest('[data-mit]');
   if (mit) {
     calcFlags.mit = calcFlags.mit || {};
@@ -2568,6 +2894,15 @@ $('calcBody')?.addEventListener('change', (e) => {
     saveCalcFlags();
     renderCalc();
   }
+});
+$('calcBody')?.addEventListener('input', (e) => {
+  const f = e.target.closest('[data-admin]');
+  if (!f) return;
+  const key = f.dataset.admin;
+  if (key === 'byOn' || key === 'rtOn') return;
+  adminState[key] = f.value;
+  saveAdmin();
+  refreshAdminPreview();
 });
 
 /* Таймер: кнопки внутри тела панели. */
