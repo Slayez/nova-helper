@@ -555,7 +555,11 @@ function lawChangeHtml(x) {
     body = '<div class="law-note warn">Не удалось сравнить версии по статьям.</div>';
   } else {
     const hasArticles = totalChanges > 0;
-    if (!hasArticles) {
+    if (!hasArticles && x.formattingOnly) {
+      body = '<div class="law-note">Изменено только оформление: обновились служебные ссылки (ctx/hash) или разметка. Текст закона не менялся.</div>';
+    } else if (!hasArticles && x.metaOnly) {
+      body = '<div class="law-note">Изменены только служебные данные документа (дата публикации, автор, состав постов). Текст закона не менялся.</div>';
+    } else if (!hasArticles) {
       body = '<div class="law-note">Изменены общие положения или оформление закона.</div>';
       const tc = x.textChanges || {};
       if ((tc.removed || []).length || (tc.added || []).length || (tc.pairs || []).length) {

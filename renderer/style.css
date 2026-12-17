@@ -24,6 +24,7 @@
 }
 
 :root {
+  color-scheme: dark;
   --bg: #0b0c12;
   --panel: rgba(255, 255, 255, 0.028);
   --border: rgba(255, 255, 255, 0.075);
@@ -1351,6 +1352,7 @@ mark.flash { animation: flash 1.4s ease-out; }
 .list-head { flex-wrap: wrap; }
 .filters { display: flex; gap: 6px; margin-left: auto; }
 .filters select {
+  color-scheme: dark;
   max-width: 132px;
   height: 24px;
   border-radius: 6px;
@@ -1364,6 +1366,8 @@ mark.flash { animation: flash 1.4s ease-out; }
   cursor: pointer;
 }
 .filters select:hover { border-color: var(--accent-line); color: #fff; }
+.filters select option { background-color: #151824; color: #e9eaf1; }
+.filters select option:checked { background-color: #2a2145; color: #fff; }
 
 .guides { display: flex; flex-wrap: wrap; justify-content: center; gap: 7px; max-width: 560px; }
 .guide {
