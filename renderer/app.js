@@ -450,9 +450,10 @@ function articlesCount(n) {
   return `${n} ${plural(n, 'статья', 'статьи', 'статей')}`;
 }
 
-function articleRow(a, type) {
+function articleRow(a, type, file) {
   const sign = type === 'added' ? '+' : type === 'removed' ? '−' : '~';
-  const head = `<div class="art-change ${type}">
+  const gotoable = Boolean(file) && type !== 'removed';
+  const head = `<div class="art-change ${type}${gotoable ? ' gotoable' : ''}"${gotoable ? ` data-goto-file="${escHtml(file)}" data-goto-num="${escHtml(String(a.num))}" title="Открыть статью в документе"` : ''}>
     <div class="art-change-head">
       <span class="art-sign">${sign}</span>
       <span class="art-change-num">ст. ${escHtml(String(a.num))}</span>
@@ -571,13 +572,13 @@ function lawChangeHtml(x) {
       body = '<div class="law-note">Закон сильно переработан: часть статей заменена или перенумерована.</div>';
     }
     if (added.length) {
-      body += artGroup('Новые статьи', added.map((a) => articleRow(a, 'added')).join(''), added.length, collapseGroups);
+      body += artGroup('Новые статьи', added.map((a) => articleRow(a, 'added', x.file)).join(''), added.length, collapseGroups);
     }
     if (removed.length) {
       body += artGroup('Удалённые статьи', removed.map((a) => articleRow(a, 'removed')).join(''), removed.length, collapseGroups);
     }
     if (changed.length) {
-      const rows = changed.map((a) => `${articleRow(a, 'changed')}
+      const rows = changed.map((a) => `${articleRow(a, 'changed', x.file)}
         <div class="art-details">${(a.details || []).map(detailHtml).join('')}</div>
       </div>`).join('');
       body += artGroup('Изменённые статьи', rows, changed.length, collapseGroups);
@@ -2124,6 +2125,9 @@ function findTokens(q) {
   const rest = raw.replace(/"[^"]+"/g, ' - ');
   let tokens = (rest.match(/[\p{L}\p{N}]+/gu) || []).filter((t) => t.length >= 2 && t !== '-');
   tokens = tokens.flatMap((t) => variantTokensForFind(t));
+  /* Фраза без кавычек тоже ищем целиком — первая остановка будет точным совпадением. */
+  const words = (rest.match(/[\p{L}\p{N}]+/gu) || []).filter((t) => t.length >= 2);
+  if (!phrases.length && words.length >= 2) phrases.push(words.join(' '));
   return { tokens: [...new Set(tokens)], phrases };
 }
 
@@ -2169,6 +2173,12 @@ function applyDocFind() {
   const { tokens, phrases } = findTokens(q);
   highlight(docBody, tokens, phrases);
   docFindMarks = [...docBody.querySelectorAll('mark')];
+  /* Первая остановка — точная фраза целиком, а не первое совпадение по токенам. */
+  const qKey = normalizeText(q).replace(/[^a-zа-я0-9]/g, '');
+  if (qKey && docFindMarks.length > 1) {
+    const pi = docFindMarks.findIndex((m) => normalizeText(m.textContent || '').replace(/[^a-zа-я0-9]/g, '') === qKey);
+    if (pi >= 0) docFindIndex = pi;
+  }
   updateDocFindCount();
   scrollToDocFind();
 }
@@ -2627,6 +2637,12 @@ $('histGithub').addEventListener('click', () => {
   if (histSelected) api.openUrl(histSelected.url);
 });
 histBody.addEventListener('click', (e) => {
+  const g = e.target.closest('[data-goto-num]');
+  if (g) {
+    const gdoc = DOCS.find((d) => d.file && d.file === g.dataset.gotoFile);
+    if (gdoc) openDoc(gdoc.id, g.dataset.gotoNum);
+    return;
+  }
   const b = e.target.closest('.law-open');
   if (!b) return;
   const doc = DOCS.find((d) => d.file && d.file === b.dataset.file);

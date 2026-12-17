@@ -942,6 +942,8 @@ mark.flash { animation: flash 1.4s ease-out; }
 }
 .art-change { padding: 5px 0; border-bottom: 1px dashed rgba(255, 255, 255, 0.055); }
 .art-change:last-child { border-bottom: 0; }
+.art-change.gotoable { cursor: pointer; border-radius: 6px; }
+.art-change.gotoable:hover { background: rgba(139, 108, 255, 0.1); }
 .art-change-head { display: flex; align-items: flex-start; gap: 6px; }
 .art-sign { flex: none; width: 12px; font-size: 13px; font-weight: 800; line-height: 1.35; }
 .art-change.added .art-sign { color: #70e0a4; }
