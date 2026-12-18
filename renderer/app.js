@@ -610,7 +610,9 @@ function renderCommit(c) {
     c.author ? escHtml(c.author) : '',
   ].filter(Boolean).join(' · ');
 
-  const changes = Array.isArray(c.lawChanges) ? c.lawChanges : [];
+  const allChanges = Array.isArray(c.lawChanges) ? c.lawChanges : [];
+  const changes = allChanges.filter((x) => !x.formattingOnly);
+  const hiddenFormatting = allChanges.length - changes.length;
   const kindRank = { added: 0, modified: 1, removed: 2 };
   const orderedChanges = changes
     .map((x, i) => ({ x, i }))
@@ -647,10 +649,13 @@ function renderCommit(c) {
   </div>`;
 
   const lawCards = orderedChanges.map(lawChangeHtml).join('');
+  const emptyNote = hiddenFormatting
+    ? 'Здесь только служебные правки ссылок (ctx/hash) и оформления — текст законов и правил не менялся.'
+    : 'В этом обновлении нет изменений законов и правил.';
 
   histBody.innerHTML = `${summary}
     ${c.changesError ? `<div class="law-note warn">Не удалось полностью разобрать изменения: ${escHtml(c.changesError)}</div>` : ''}
-    ${lawCards || '<div class="empty">В этом обновлении нет изменений законов и правил.</div>'}`;
+    ${lawCards || `<div class="empty">${emptyNote}</div>`}`;
   histScroll.scrollTop = 0;
 }
 
