@@ -1274,6 +1274,22 @@ async function autoCheckAppUpdate() {
   } catch {}
 }
 
+/* ------------------------- lawbase auto-update --------------------------- */
+
+async function maybeAutoUpdateLaws() {
+  try {
+    const remote = await lawsUpdate.fetchRemoteBundle();
+    const remoteTime = Date.parse(remote.generatedAt);
+    const localTime = Date.parse(dataVersion || 0);
+    if (!(remoteTime > localTime)) return;
+    saveCachedBundle(remote);
+    applyBundle(remote, 'github');
+    if (win && !win.isDestroyed()) win.webContents.send('laws:auto-updated', docsInfo());
+  } catch (e) {
+    console.warn('[laws] auto-update failed:', e && e.message);
+  }
+}
+
 /* --------------------------------- init ---------------------------------- */
 
 async function init() {
@@ -1284,6 +1300,7 @@ async function init() {
   setupIpc();
   createWindow();
   createTray();
+  setTimeout(maybeAutoUpdateLaws, 2500);
   if (settings.checkUpdates !== false) {
     setTimeout(autoCheckAppUpdate, 4000);
   }

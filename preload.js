@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld('law', {
   updateLaws: () => ipcRenderer.invoke('laws:update'),
   lawHistory: (limit) => ipcRenderer.invoke('laws:history', limit),
   lawCommit: (sha) => ipcRenderer.invoke('laws:commit', sha),
+  onLawsAutoUpdated: (cb) => ipcRenderer.on('laws:auto-updated', (_e, info) => cb(info)),
   copy: (text) => ipcRenderer.invoke('clipboard:write', text),
   openUrl: (url) => ipcRenderer.invoke('open:url', url),
   hide: () => ipcRenderer.invoke('window:hide'),

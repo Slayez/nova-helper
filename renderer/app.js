@@ -337,51 +337,66 @@ function setTab(tab) {
   }
 }
 
+function histUpdateTitle(c) {
+  const t = c && c.date ? Date.parse(c.date) : NaN;
+  if (!Number.isFinite(t)) return 'Обновление законки';
+  return `Обновление от ${dayLabel(c.date).toLowerCase()}, ${timeLabel(c.date)}`;
+}
+
+function histDays() {
+  const byDay = new Map();
+  const days = [];
+  commits.forEach((c) => {
+    const key = dayKey(c.date);
+    let day = byDay.get(key);
+    if (!day) {
+      day = { key, date: c.date, url: c.url, commits: [] };
+      byDay.set(key, day);
+      days.push(day);
+    }
+    day.commits.push(c);
+  });
+  return days.filter((d) => d.commits.some((c) => c.realChanges == null || c.realChanges > 0));
+}
+
+function histDayTitle(day) {
+  const t = day && day.date ? Date.parse(day.date) : NaN;
+  if (!Number.isFinite(t)) return 'Обновление законки';
+  return `Обновление от ${dayLabel(day.date).toLowerCase()}`;
+}
+
 function renderHistory() {
-  listCount.textContent = commits.length ? `${commits.length} ${plural(commits.length, 'изменение', 'изменения', 'изменений')}` : '';
+  const days = histDays();
+  listCount.textContent = days.length ? `${days.length} ${plural(days.length, 'обновление', 'обновления', 'обновлений')}` : '';
   listEl.innerHTML = '';
-  if (!commits.length) {
+  if (!days.length) {
     listEl.innerHTML = '<div class="empty">Изменений пока нет.</div>';
     return;
   }
 
-  const groups = [];
-  const byDay = new Map();
-  commits.forEach((c, i) => {
-    const key = dayKey(c.date);
-    let group = byDay.get(key);
-    if (!group) {
-      group = { key, date: c.date, items: [] };
-      byDay.set(key, group);
-      groups.push(group);
-    }
-    group.items.push({ c, i });
-  });
-
-  groups.forEach((group) => {
+  days.forEach((day, i) => {
+    const n = day.commits.length;
     const head = document.createElement('div');
     head.className = 'hist-day';
-    head.innerHTML = `<span>${escHtml(dayLabel(group.date))}</span>
-      <span class="hist-day-count">${group.items.length} ${plural(group.items.length, 'изменение', 'изменения', 'изменений')}</span>`;
+    head.innerHTML = `<span>${escHtml(dayLabel(day.date))}</span>
+      <span class="hist-day-count">${n} ${plural(n, 'обновление', 'обновления', 'обновлений')}</span>`;
     listEl.appendChild(head);
 
-    group.items.forEach(({ c, i }) => {
-      const card = document.createElement('div');
-      card.className = 'hist-card';
-      card.dataset.i = String(i);
-      card.style.setProperty('--i', String(Math.min(i, 8)));
-      card.innerHTML = `
-        <div class="hist-top">
-          <span class="hist-time">${escHtml(timeLabel(c.date))}</span>
-          <span class="hist-author">${escHtml(c.author || '')}</span>
-        </div>
-        <div class="hist-msg">${escHtml(cleanMessage(c.message) || 'Обновление законки')}</div>`;
-      card.addEventListener('click', () => openCommit(c, i));
-      listEl.appendChild(card);
-    });
+    const card = document.createElement('div');
+    card.className = 'hist-card';
+    card.dataset.i = String(i);
+    card.style.setProperty('--i', String(Math.min(i, 8)));
+    card.innerHTML = `
+      <div class="hist-top">
+        <span class="hist-time">${escHtml(timeLabel(day.date))}</span>
+        <span class="hist-author">${n > 1 ? `${n} обновл. за день` : escHtml(day.commits[0].author || '')}</span>
+      </div>
+      <div class="hist-msg">${escHtml(histDayTitle(day))}</div>`;
+    card.addEventListener('click', () => openDay(day, i));
+    listEl.appendChild(card);
   });
 
-  histActive = histSelected ? commits.findIndex((c) => c.sha === histSelected.sha) : -1;
+  histActive = histSelected ? days.findIndex((d) => d.key === histSelected.key) : -1;
   setActive(histActive >= 0 ? histActive : 0);
 }
 
@@ -603,16 +618,16 @@ function lawChangeHtml(x) {
   </section>`;
 }
 
-function renderCommit(c) {
-  histTitle.textContent = cleanMessage(c.message).split('\n')[0] || `Изменение от ${fmtDate(c.date)}`;
+function renderCommit(c, titleOverride) {
+  histTitle.textContent = titleOverride || histUpdateTitle(c);
   histMeta.innerHTML = [
     c.date ? `${escHtml(dayLabel(c.date))}, ${escHtml(timeLabel(c.date))}` : '',
     c.author ? escHtml(c.author) : '',
   ].filter(Boolean).join(' · ');
 
   const allChanges = Array.isArray(c.lawChanges) ? c.lawChanges : [];
-  const changes = allChanges.filter((x) => !x.formattingOnly);
-  const hiddenFormatting = allChanges.length - changes.length;
+  const changes = allChanges.filter((x) => !x.formattingOnly && !x.metaOnly);
+  const hiddenTech = allChanges.length - changes.length;
   const kindRank = { added: 0, modified: 1, removed: 2 };
   const orderedChanges = changes
     .map((x, i) => ({ x, i }))
@@ -649,8 +664,8 @@ function renderCommit(c) {
   </div>`;
 
   const lawCards = orderedChanges.map(lawChangeHtml).join('');
-  const emptyNote = hiddenFormatting
-    ? 'Здесь только служебные правки ссылок (ctx/hash) и оформления — текст законов и правил не менялся.'
+  const emptyNote = hiddenTech
+    ? 'Здесь только служебная информация (ссылки ctx/hash, оформление, даты и метаданные) — текст законов и правил не менялся.'
     : 'В этом обновлении нет изменений законов и правил.';
 
   histBody.innerHTML = `${summary}
@@ -659,27 +674,40 @@ function renderCommit(c) {
   histScroll.scrollTop = 0;
 }
 
-async function openCommit(c, index) {
+async function openDay(day, index) {
   if (index != null) setActive(index);
-  histSelected = c;
+  histSelected = day;
   welcome.hidden = true;
   docView.hidden = true;
   historyView.hidden = false;
-  histTitle.textContent = cleanMessage(c.message).split('\n')[0] || `Изменение от ${fmtDate(c.date)}`;
-  histMeta.textContent = `${dayLabel(c.date)}, ${timeLabel(c.date)} · сравниваю статьи…`;
+  histTitle.textContent = histDayTitle(day);
+  histMeta.textContent = `${dayLabel(day.date)}, ${day.commits.length} ${plural(day.commits.length, 'обновление', 'обновления', 'обновлений')} за день · сравниваю статьи…`;
   histBody.innerHTML = '<div class="empty">Загружаю и сравниваю версии законов…</div>';
-  if (commitCache.has(c.sha)) {
-    renderCommit(commitCache.get(c.sha));
-    return;
+  try {
+    const details = await Promise.all(day.commits.map(async (c) => {
+      if (commitCache.has(c.sha)) return commitCache.get(c.sha);
+      const res = await api.lawCommit(c.sha);
+      if (!res || !res.ok) return { changesError: (res && res.error) || 'ошибка', lawChanges: [] };
+      commitCache.set(c.sha, res.commit);
+      return res.commit;
+    }));
+    if (!histSelected || histSelected.key !== day.key) return;
+    const byFile = new Map();
+    let firstError = '';
+    for (const cm of details) {
+      if (cm && cm.changesError && !firstError) firstError = cm.changesError;
+      for (const x of (cm && cm.lawChanges) || []) {
+        if (!byFile.has(x.file)) byFile.set(x.file, x);
+      }
+    }
+    renderCommit(
+      { date: day.date, author: '', lawChanges: [...byFile.values()], changesError: firstError },
+      histDayTitle(day)
+    );
+  } catch (e) {
+    if (!histSelected || histSelected.key !== day.key) return;
+    histBody.innerHTML = `<div class="empty">Не удалось загрузить изменения: ${escHtml(e.message || e)}</div>`;
   }
-  const res = await api.lawCommit(c.sha);
-  if (!histSelected || histSelected.sha !== c.sha) return;
-  if (!res || !res.ok) {
-    histBody.innerHTML = `<div class="empty">Не удалось загрузить изменения: ${escHtml((res && res.error) || 'ошибка')}</div>`;
-    return;
-  }
-  commitCache.set(c.sha, res.commit);
-  renderCommit(res.commit);
 }
 
 function backFromHistory() {
@@ -746,6 +774,24 @@ async function updateLaws() {
   } finally {
     setUpdateBusy(false);
   }
+}
+
+if (api.onLawsAutoUpdated) {
+  api.onLawsAutoUpdated(async () => {
+    try {
+      const state = await api.getState();
+      DOCS = state.docs || DOCS;
+      INFO = state.info || INFO;
+      setStatus();
+      setVersionLine();
+      historyLoaded = false;
+      if (mode !== 'history') {
+        if (query.trim()) doSearch(query);
+        else renderBrowse();
+      }
+      toast(`Законка обновлена автоматически: ${countsText()}`);
+    } catch {}
+  });
 }
 
 
@@ -2100,8 +2146,8 @@ function moveActive(delta) {
 function openActive() {
   if (mode === 'history') {
     if (!historyView.hidden) return;
-    const c = commits[active];
-    if (c) openCommit(c, active);
+    const day = histDays()[active];
+    if (day) openDay(day, active);
     return;
   }
   if (!docView.hidden) return;
