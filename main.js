@@ -994,7 +994,7 @@ function docsInfo() {
     counts,
     lawsCount: counts.legal,
     rulesCount: counts.rules,
-    updated: dates.length ? dates[dates.length - 1].slice(0, 10) : '',
+    updated: dataVersion ? String(dataVersion).slice(0, 10) : dates.length ? dates[dates.length - 1].slice(0, 10) : '',
     version: dataVersion,
     source: dataSource,
   };
