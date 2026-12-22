@@ -1,10 +1,10 @@
 {
-  "name": "nova-law-helper",
-  "productName": "Nova Law Helper",
-  "version": "1.6.9",
-  "description": "Оверлей-помощник по законам штата San Andreas (Nova RP) — мгновенный локальный поиск",
+  "name": "law-helper",
+  "productName": "Law Helper",
+  "version": "1.6.12",
+  "description": "Оверлей-помощник по законам и правилам серверов Nova RP (Horizon, Mirage, New Era) и RMRP — локальный поиск и калькуляторы",
   "main": "main.js",
-  "author": "Nova Law Helper",
+  "author": "Law Helper",
   "license": "UNLICENSED",
   "private": true,
   "scripts": {
@@ -13,7 +13,7 @@
   },
   "build": {
     "appId": "com.novalaw.helper",
-    "productName": "Nova Law Helper",
+    "productName": "Law Helper",
     "files": [
       "main.js",
       "preload.js",
@@ -25,6 +25,7 @@
       "assets/author.png",
       "assets/donate-qr.png",
       "assets/fonts/**/*",
+      "assets/project-icons/**/*",
       "README.md",
       "package.json"
     ],
@@ -32,7 +33,7 @@
       "icon": "assets/icon.ico"
     },
     "portable": {
-      "artifactName": "NovaLawHelper-${version}.exe"
+      "artifactName": "LawHelper-${version}.exe"
     }
   },
   "devDependencies": {

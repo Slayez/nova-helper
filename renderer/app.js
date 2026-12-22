@@ -58,6 +58,34 @@ let histSelected = null;
 let historyLoaded = false;
 const commitCache = new Map();
 let updateBusy = false;
+let SERVER = 'nova-sa';
+let SERVERS = [];
+
+function iconUrl(s) {
+  const p = String((s && s.icon) || '');
+  if (!p) return '';
+  if (/^(?:[a-z]+:)?\/\//i.test(p) || p.startsWith('data:')) return p;
+  return '../' + p.replace(/^\.?\//, '');
+}
+
+function srv() {
+  return SERVERS.find((s) => s.id === SERVER) || SERVERS[0] || {
+    id: 'nova-sa', label: 'Nova RP · Horizon', short: 'Horizon', project: 'Nova RP',
+    icon: 'assets/project-icons/icon-nova-horizon.svg', wiki: 'https://wiki.nova-rp.com',
+    starKind: 'ban', currency: '$',
+  };
+}
+function serverId() {
+  return srv().id || 'nova-sa';
+}
+function isBanServer() {
+  return srv().starKind === 'ban';
+}
+function isSprpServer() {
+  return srv().starKind === 'sprp';
+}
+/* Расшифровка СПРП для RMRP (ПК РФ, ст. 7.3): аббревиатура неочевидна с первого взгляда. */
+const SPRP_DECODE = 'СПРП — система приоритезации розыска преступников (ПК РФ, ст. 7.3)';
 
 /* -------------------------------- helpers -------------------------------- */
 
@@ -289,15 +317,41 @@ function applyAppearance() {
 /* --------------------------------- tabs ---------------------------------- */
 
 function applyTabUi() {
-  document.querySelectorAll('#tabs .tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === mode));
-  document.getElementById('app').classList.toggle('is-wiki', mode === 'wiki');
+  const s = srv();
+  const hasWiki = Boolean(s.wiki);
+  document.querySelectorAll('#tabs .tab').forEach((b) => {
+    b.classList.toggle('active', b.dataset.tab === mode);
+    if (b.dataset.tab === 'wiki') b.hidden = !hasWiki;
+  });
+  document.getElementById('app').classList.toggle('is-wiki', mode === 'wiki' && hasWiki);
   const isHistory = mode === 'history';
   $('welcomeTitle').textContent = isHistory
-    ? 'История изменений законки'
+    ? `История изменений — ${s.label}`
     : mode === 'rules'
-      ? 'Правила проекта'
-      : 'Поиск по законам San Andreas';
+      ? (s.id === 'rmrp' ? 'Правила RMRP' : `Правила проекта ${s.project}`)
+      : (s.id === 'rmrp' ? 'Поиск по законодательству RMRP' : `Поиск по законам ${s.name}`);
   $('exampleChips').hidden = isHistory;
+  const banner = $('brandServer');
+  if (banner) {
+    banner.innerHTML = `<img src="${escHtml(iconUrl(s))}" alt="" class="brand-srv-ico"><span>${escHtml(s.label)}</span>`;
+  }
+  const brandLogo = $('brandLogo');
+  if (brandLogo) brandLogo.hidden = false;
+  const calcMeta = $('calcMeta');
+  if (calcMeta) {
+    calcMeta.textContent = s.id === 'rmrp'
+      ? 'IC — срок, штрафы в рублях и строка для протокола по УК/АК/ПК/УПК (вкладка «Законы»); OOC — /demorgan, /ban, /mute, /warn по пунктам правил (вкладка «Правила»)'
+      : `IC — срок, штрафы в $ и строка для протокола по кодексам ${s.name} (вкладка «Законы»); OOC — /jail, /mute, /ban, /warn по пунктам правил (вкладка «Правила»)`;
+  }
+  const calcAdminTab = $('calcTabAdmin');
+  if (calcAdminTab) {
+    calcAdminTab.title = s.id === 'rmrp'
+      ? 'OOC: команды /demorgan, /ban, /mute, /warn по пунктам правил (только во вкладке «Правила»)'
+      : 'OOC: команды /jail, /mute, /ban, /warn по пунктам правил (только во вкладке «Правила»)';
+  }
+  if (qInput) qInput.placeholder = s.id === 'rmrp'
+    ? 'Поиск по законам и правилам RMRP — статья 38, обыск, задержание…'
+    : `Поиск по законодательству ${s.name} — обыск, статья 6.2, задержание…`;
 }
 
 function ensureLawsTab() {
@@ -318,10 +372,19 @@ function setTab(tab) {
   currentDoc = null;
   histSelected = null;
   applyTabUi();
+  const s = srv();
   if (tab === 'wiki') {
+    if (!s.wiki) {
+      mode = 'laws';
+      applyTabUi();
+      return;
+    }
     welcome.hidden = true;
     wikiView.hidden = false;
-    if (!wikiFrame.src) wikiFrame.src = WIKI_URL;
+    if (!wikiFrame.src || wikiFrame.dataset.server !== s.id) {
+      wikiFrame.dataset.server = s.id;
+      wikiFrame.src = s.wiki || WIKI_URL;
+    }
     qInput.blur();
     return;
   }
@@ -827,8 +890,11 @@ function renderBrowse() {
   active = 0;
   listEl.innerHTML = '';
 
+  const presentRuleSections = Array.from(new Set(DOCS.filter((d) => d.kind === 'rules').map((d) => d.section || '')));
+  const ruleGroups = RULE_SECTIONS.filter((s) => presentRuleSections.includes(s))
+    .concat(presentRuleSections.filter((s) => s && !RULE_SECTIONS.includes(s)));
   const groups = isRules
-    ? RULE_SECTIONS.map((s) => [s, s]).concat([['', 'Прочее']])
+    ? ruleGroups.map((s) => [s, s]).concat([['', 'Прочее']])
     : [
         ['Конституция', 'Конституция'],
         ['Кодекс', 'Кодексы'],
@@ -858,7 +924,10 @@ function renderBrowse() {
       listEl.appendChild(row);
     }
   }
-  selectRow(0);
+  const openId = currentDoc && currentDoc.id;
+  const rows = browseRows();
+  const openIdx = openId ? rows.findIndex((r) => r.dataset.id === openId) : -1;
+  selectRow(openIdx >= 0 ? openIdx : 0);
 }
 
 function browseRows() {
@@ -883,16 +952,32 @@ function doSearch(q) {
   });
 }
 
-function starsText(n) {
-  return '★'.repeat(n) + '☆'.repeat(Math.max(0, 5 - n));
+function starsText(n, max = 5) {
+  const k = Math.max(0, Number(n) || 0);
+  const cap = Math.max(max, k);
+  return '★'.repeat(k) + '☆'.repeat(Math.max(0, cap - k));
 }
 
 const BAN_YEARS = [0, 5, 10, 15, 20, 27];
 const BAN_DAYS = [0, 5, 10, 15, 20, 27];
 function banText(stars, days) {
+  if (!isBanServer()) {
+    return isSprpServer() ? `розыск по СПРП ${'★'.repeat(stars || 0)}` : `розыск ${'★'.repeat(stars || 0)}`;
+  }
   const y = BAN_YEARS[stars] || '—';
   const d = days || BAN_DAYS[stars] || 0;
   return d ? `${y} лет (${d} дн.)` : `${y} лет`;
+}
+function starChipText(stars) {
+  if (isBanServer()) return `${starsText(stars)} запрет ${banText(stars)}`;
+  if (isSprpServer()) return `розыск по СПРП ${'★'.repeat(stars || 0)}`;
+  return `${'★'.repeat(stars || 0)} розыск`;
+}
+function starTitle(r) {
+  const n = Number(r.stars) || 0;
+  if (isBanServer()) return `${n} звёзд · запрет на госслужбу ${BAN_YEARS[n] || '—'} лет (${r.banDays || BAN_DAYS[n] || 0} дн.)`;
+  if (isSprpServer()) return `${SPRP_DECODE}; ${n} ${plural(n, 'звезда', 'звезды', 'звёзд')} — приоритет розыска`;
+  return `${n} ${plural(n, 'звезда', 'звезды', 'звёзд')} розыска`;
 }
 
 function clipLine(s, max = 58) {
@@ -906,8 +991,16 @@ function penChips(r) {
   puns.forEach((p) => chips.push(`<span class="pen-chip">${escHtml(clipLine(p, 64))}</span>`));
   if (r.fine && !(r.punishment || '').includes(r.fine)) chips.push(`<span class="pen-chip fine">${escHtml(r.fine)}</span>`);
   if (r.term) chips.push(`<span class="pen-chip term">≈ ${escHtml(r.term.text)}</span>`);
-  if (r.stars) chips.push(`<span class="pen-chip ban">${escHtml(starsText(r.stars))} запрет ${banText(r.stars, r.banDays)}</span>`);
+  if (r.stars) chips.push(`<span class="pen-chip ${isBanServer() ? 'ban' : 'wanted'}"${isSprpServer() ? ` title="${escHtml(SPRP_DECODE)}"` : ''}>${escHtml(starChipText(r.stars))}</span>`);
   return chips.length ? `<div class="res-pen">${chips.join('')}</div>` : '';
+}
+
+function lawPartsHtml(a) {
+  const parts = (a && a.parts) || [];
+  const rows = parts
+    .filter((p) => p && (p.stars || p.punishment || p.fine || p.term || p.sentence))
+    .map((p) => `<div class="law-part-row"><span class="law-part-label">${escHtml(p.label || '')}</span>${penChips(p)}</div>`);
+  return rows.length ? `<div class="law-parts">${rows.join('')}</div>` : '';
 }
 
 function docBadge(docLike) {
@@ -938,10 +1031,11 @@ function lawArticleCard(doc, a) {
       <span class="code-badge code-${escHtml(badge.cls)}" title="${escHtml(badge.label || badge.text)}">${escHtml(badge.text)}</span>
       <span class="art-num">ст. ${escHtml(num)}</span>
       ${a.stars ? `<span class="res-stars">${escHtml(starsText(a.stars))}</span>` : ''}
-      ${(['УК', 'ДК', 'АК'].includes(doc.code) || doc.docType === 'rules') ? `<button class="calc-add" data-calc-key="${escHtml(doc.id + '#' + num)}" data-calc-doc="${escHtml(doc.id)}" data-calc-num="${escHtml(num)}" type="button" title="Отметить ст. ${escHtml(num)} в калькуляторе" aria-label="Отметить ст. ${escHtml(num)} в калькуляторе">${inCalc(doc.id, num) ? '✓' : '+'}</button>` : ''}
+      ${(['УК', 'ДК', 'АК', 'УПК'].includes(doc.code) || doc.docType === 'rules') ? `<button class="calc-add" data-calc-key="${escHtml(doc.id + '#' + num)}" data-calc-doc="${escHtml(doc.id)}" data-calc-num="${escHtml(num)}" type="button" title="Отметить ст. ${escHtml(num)} в калькуляторе" aria-label="Отметить ст. ${escHtml(num)} в калькуляторе">${inCalc(doc.id, num) ? '✓' : '+'}</button>` : ''}
     </div>
     <h3 class="law-art-title">${escHtml(title)}</h3>
     ${penChips(a)}
+    ${lawPartsHtml(a)}
     ${bodyHtml ? `<div class="markdown law-art-text">${bodyHtml}</div>` : ''}
   </section>`;
 }
@@ -1004,7 +1098,8 @@ function renderResults(res) {
     card.dataset.i = String(i);
     card.style.setProperty('--i', String(Math.min(i, 8)));
     const artBit = r.num ? `<span class="res-num">ст. ${escHtml(r.num)}</span>` : '';
-    const starBit = r.stars ? `<span class="res-stars" title="${r.stars} звёзд · запрет на госслужбу ${BAN_YEARS[r.stars] || '—'} лет (${r.banDays || BAN_DAYS[r.stars] || 0} дн.)">${escHtml(starsText(r.stars))}</span>` : '';
+    const starBit = r.stars ? `<span class="res-stars" title="${escHtml(starTitle(r))}">${escHtml(starsText(r.stars, isSprpServer() ? Math.max(5, r.stars || 0) : 5))}</span>` : '';
+    const sr = srv();
     const snipKey = normalizeText(r.snippet || '').replace(/[^a-zа-я0-9]/g, '').slice(0, 34);
     const titleKey = normalizeText(r.title || '').replace(/[^a-zа-я0-9]/g, '').slice(0, 34);
     const punKey = normalizeText(r.punishment || '').replace(/[^a-zа-я0-9]/g, '').slice(0, 40);
@@ -1017,7 +1112,7 @@ function renderResults(res) {
         <span class="code-badge code-${escHtml(badge.cls)}" title="${escHtml(badge.label || badge.text)}">${escHtml(badge.text)}</span>
         ${artBit}
         ${starBit}
-        ${r.kind === 'article' && r.num && (['УК', 'ДК', 'АК'].includes(r.code) || r.docType === 'rules') ? `<button class="calc-add${inCalc(r.docId, r.num) ? ' in' : ''}" data-calc-key="${escHtml(r.docId + '#' + r.num)}" type="button" title="Отметить ст. ${escHtml(r.num)} в калькуляторе" aria-label="Отметить ст. ${escHtml(r.num)} в калькуляторе">${inCalc(r.docId, r.num) ? '✓' : '+'}</button>` : ''}
+        ${r.kind === 'article' && r.num && sr && (['УК', 'ДК', 'АК', 'УПК'].includes(r.code) || r.docType === 'rules') ? `<button class="calc-add${inCalc(r.docId, r.num) ? ' in' : ''}" data-calc-key="${escHtml(r.docId + '#' + r.num)}" type="button" title="Отметить ст. ${escHtml(r.num)} в калькуляторе" aria-label="Отметить ст. ${escHtml(r.num)} в калькуляторе">${inCalc(r.docId, r.num) ? '✓' : '+'}</button>` : ''}
       </div>
       <div class="res-title">${escHtml(r.title)}</div>
       ${penChips(r)}
@@ -1044,11 +1139,13 @@ function renderResults(res) {
     listEl.appendChild(card);
   });
 
-  const wikiHint = document.createElement('div');
-  wikiHint.className = 'empty wiki-suggest';
-  wikiHint.innerHTML = `Не нашли в базе? <button class="ghost small" type="button">Открыть вики</button>`;
-  wikiHint.querySelector('button').addEventListener('click', () => setTab('wiki'));
-  listEl.appendChild(wikiHint);
+  if (srv().wiki) {
+    const wikiHint = document.createElement('div');
+    wikiHint.className = 'empty wiki-suggest';
+    wikiHint.innerHTML = `Не нашли в базе? <button class="ghost small" type="button">Открыть вики</button>`;
+    wikiHint.querySelector('button').addEventListener('click', () => setTab('wiki'));
+    listEl.appendChild(wikiHint);
+  }
 
   showWelcome();
   setActive(0);
@@ -1068,30 +1165,40 @@ function openResult(r) {
 
 const CALC_KEY = 'nova.calculator.v1';
 const CALC_FLAGS_KEY = 'nova.calculator.flags.v1';
-let calcItems = [];
-try {
-  calcItems = JSON.parse(localStorage.getItem(CALC_KEY) || '[]');
-  if (!Array.isArray(calcItems)) calcItems = [];
-} catch {
-  calcItems = [];
-}
-let calcFlags = { mit: {}, rec: false, mitPct: 25, recPct: 25 };
-try {
-  const f = JSON.parse(localStorage.getItem(CALC_FLAGS_KEY) || '{}');
-  if (f && typeof f === 'object') calcFlags = { ...calcFlags, ...f };
-} catch {}
-
 const ADMIN_KEY = 'nova.calculator.admin.v1';
-let adminState = { cmd: 'jail', staticId: '', term: '', weapon: '1', byOn: false, nick: '', rtOn: false, rtTime: '16:15' };
-try {
-  const a = JSON.parse(localStorage.getItem(ADMIN_KEY) || '{}');
-  if (a && typeof a === 'object') adminState = { ...adminState, ...a };
-} catch {}
+const ADMIN_DEFAULT = { cmd: '', staticId: '', term: '', weapon: '1', byOn: false, nick: '', rtOn: false, rtTime: '16:15' };
+let calcItems = [];
+let calcFlags = { mit: {}, rec: false, mitPct: 25, recPct: 25 };
+let adminState = { ...ADMIN_DEFAULT };
 
+function scopedKey(base) {
+  return serverId() === 'nova-sa' ? base : `${base}.${serverId()}`;
+}
 function saveAdmin() {
   try {
-    localStorage.setItem(ADMIN_KEY, JSON.stringify(adminState));
+    localStorage.setItem(scopedKey(ADMIN_KEY), JSON.stringify(adminState));
   } catch {}
+}
+function defaultAdminCmd() {
+  return adminCmdDefs()[0].id;
+}
+function loadCalcState() {
+  calcItems = [];
+  try {
+    const arr = JSON.parse(localStorage.getItem(scopedKey(CALC_KEY)) || '[]');
+    if (Array.isArray(arr)) calcItems = arr;
+  } catch { calcItems = []; }
+  calcFlags = { mit: {}, rec: false, mitPct: 25, recPct: 25 };
+  try {
+    const f = JSON.parse(localStorage.getItem(scopedKey(CALC_FLAGS_KEY)) || '{}');
+    if (f && typeof f === 'object') calcFlags = { ...calcFlags, ...f };
+  } catch {}
+  adminState = { ...ADMIN_DEFAULT, cmd: defaultAdminCmd() };
+  try {
+    const a = JSON.parse(localStorage.getItem(scopedKey(ADMIN_KEY)) || '{}');
+    if (a && typeof a === 'object') adminState = { ...adminState, ...a };
+  } catch {}
+  if (!adminCmdDefs().some((c) => c.id === adminState.cmd)) adminState.cmd = defaultAdminCmd();
 }
 
 /* Короткая подпись правил из названия документа: «Общие правила государственных
@@ -1129,14 +1236,37 @@ const MITIGATING = [
 
 function saveCalc() {
   try {
-    localStorage.setItem(CALC_KEY, JSON.stringify(calcItems));
+    localStorage.setItem(scopedKey(CALC_KEY), JSON.stringify(calcItems));
   } catch {}
 }
 
 function saveCalcFlags() {
   try {
-    localStorage.setItem(CALC_FLAGS_KEY, JSON.stringify(calcFlags));
+    localStorage.setItem(scopedKey(CALC_FLAGS_KEY), JSON.stringify(calcFlags));
   } catch {}
+}
+
+/* Команды админки зависят от сервера: на RMRP — /demorgan (минуты), /ban (дни),
+   /mute (минуты), /warn; на Nova-серверах — /jail, /mute, /ban, /warn. */
+function adminCmdDefs() {
+  if (serverId() === 'rmrp') {
+    return [
+      { id: 'demorgan', label: '/demorgan — деморган (минуты)', unit: 'мин', noTerm: false, kw: /(?:demorgan|деморган)/i },
+      { id: 'ban', label: '/ban — бан (дни)', unit: 'дней', noTerm: false, kw: /(?:ban\b|бан)/i },
+      { id: 'mute', label: '/mute — мут (минуты)', unit: 'мин', noTerm: false, kw: /(?:mute|мут)/i },
+      { id: 'warn', label: '/warn — варн', unit: '', noTerm: true, kw: /(?:warn|варн)/i },
+    ];
+  }
+  return [
+    { id: 'jail', label: '/jail — тюрьма', unit: 'мин', noTerm: false, kw: /jail/i },
+    { id: 'mute', label: '/mute — мут', unit: 'мин', noTerm: false, kw: /(?:mute|demorgan|мут)/i },
+    { id: 'ban', label: '/ban — бан', unit: 'дней', noTerm: false, kw: /(?:ban\b|бан)/i },
+    { id: 'warn', label: '/warn — варн', unit: '', noTerm: true, kw: /(?:warn|варн)/i },
+  ];
+}
+function adminCmdDef(cmd = adminState.cmd) {
+  const defs = adminCmdDefs();
+  return defs.find((c) => c.id === cmd) || defs[0];
 }
 
 function calcKeyOf(e) {
@@ -1156,6 +1286,7 @@ function calcFactor() {
 }
 
 function termMinutesFromText(text) {
+  if (!isBanServer()) return null;
   const re = /(?:от\s+)?(\d+)(?:\s*(?:до|[-–—])\s*(\d+))?\s*(лет|год[а-я]*|месяц[а-я]*)/gi;
   let min = 0;
   let max = 0;
@@ -1179,22 +1310,39 @@ function entryTerm(e) {
   return termMinutesFromText(texts);
 }
 
+function parseMoneyAmount(raw) {
+  const s = String(raw || '').replace(/\s+/g, '');
+  if (/^\d{1,3}(\.\d{3})+$/.test(s)) return Number(s.replace(/\./g, ''));
+  return Number(s.replace(/,/g, ''));
+}
+
 function fineRange(e) {
   const texts = [e.fine || '', ...(e.punishments || []), e.punishment || ''].join(' ');
   const nums = [];
-  const re = /(\d[\d.]*\d|\d)\s*(?:\$|долл)/gi;
-  let m;
-  while ((m = re.exec(texts))) {
-    const raw = m[1].replace(/\s+/g, '');
-    const n = /^\d{1,3}(\.\d{3})+$/.test(raw) ? Number(raw.replace(/\./g, '')) : Number(raw);
+  const numPat = '(\\d[\\d\\s]*(?:[.,]\\d{3})+|\\d[\\d.]*\\d|\\d)';
+  const reSuffix = new RegExp(numPat + '(?:\\s*[-–—]\\s*' + numPat + ')?\\s*\\)?\\s*(?:\\$|долл[а-яё]*|руб[а-яё]*|₽|р\\.)', 'gi');
+  const rePrefix = new RegExp('(?:\\$|₽)\\s*' + numPat + '(?:\\s*[-–—]\\s*(?:\\$|₽)?\\s*' + numPat + ')?', 'gi');
+  const add = (raw) => {
+    if (!raw) return;
+    const n = parseMoneyAmount(raw);
     if (Number.isFinite(n) && n > 0) nums.push(n);
+  };
+  for (const re of [reSuffix, rePrefix]) {
+    re.lastIndex = 0;
+    let m;
+    while ((m = re.exec(texts))) {
+      add(m[1]);
+      add(m[2]);
+    }
   }
   if (!nums.length) return null;
   return { min: Math.min(...nums), max: Math.max(...nums) };
 }
 
 function fmtMoney(n) {
-  return Math.round(n).toLocaleString('ru-RU') + '$';
+  const cur = srv().currency || '$';
+  const num = Math.round(n).toLocaleString('ru-RU');
+  return cur === '$' ? `${num}$` : `${num} ${cur}`;
 }
 
 /* Срок по приговору в месяцах — из текста наказания (1 год = 12 мес.).
@@ -1219,6 +1367,7 @@ function sentenceMonthsFromText(text) {
 }
 
 function entrySentenceMonths(e) {
+  if (e.sentence && (e.sentence.min || e.sentence.max)) return { min: e.sentence.min || 0, max: e.sentence.max || e.sentence.min || 0 };
   const texts = e.punishments && e.punishments.length ? e.punishments.join(' ') : e.punishment || '';
   return sentenceMonthsFromText(texts);
 }
@@ -1303,13 +1452,23 @@ function calcTotals() {
 
 function protocolLine() {
   if (!calcItems.length) return '';
-  const codeOrder = ['УК', 'ДК', 'АК'];
+  const codeOrder = ['УК', 'ДК', 'АК', 'УПК'];
+  const codes = [];
+  for (const e of calcItems) {
+    if (e.docType === 'rules') continue;
+    const c = e.code || 'УК';
+    if (!codes.includes(c)) codes.push(c);
+  }
+  codes.sort((a, b) => {
+    const ia = codeOrder.indexOf(a);
+    const ib = codeOrder.indexOf(b);
+    return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
+  });
   const lines = [];
-  for (const code of codeOrder) {
+  for (const code of codes) {
     const items = calcItems.filter((e) => (e.code || 'УК') === code && e.docType !== 'rules');
     if (!items.length) continue;
-    const nums = items.map((e) => e.num).join(' ');
-    lines.push(nums + ' ' + code);
+    lines.push(items.map((e) => e.num).join(' ') + ' ' + code);
   }
   return lines.join('\n');
 }
@@ -1348,33 +1507,41 @@ function buildReason() {
     .join(' + ');
 }
 
-/* Суммарный диапазон срока по отмеченным пунктам правил:
-   «JAIL от 30 до 90 минут» + «JAIL на 60 минут» → { min: 90, max: 150 }. */
+/* Суммарный диапазон срока по отмеченным пунктам правил.
+   Внутри одного пункта альтернативы разделены «/» или «|»: для команды берём
+   все её варианты («Ban 3-7 дней / Ban 31 день» → 3–31), затем суммируем по пунктам. */
 function suggestRange(cmd) {
-  if (cmd === 'warn') return null;
-  const kw = cmd === 'jail' ? /jail/i : cmd === 'mute' ? /(?:mute|demorgan|мут)/i : /(?:ban|бан)/i;
-  const u = cmd === 'ban' ? '(?:дн|дня|дней|сут)' : '(?:мин|минут|минуты|час|часа|часов)';
+  const def = adminCmdDef(cmd);
+  if (!def || def.noTerm) return null;
+  const kw = def.kw || /x^/;
+  const isDays = def.id === 'ban';
+  const u = isDays ? '(?:дн[а-яё]*|день|дня|дней|сут[а-яё]*)' : '(?:мин[а-яё]*|час[а-яё]*|ч\\.)';
   const rangeRe = new RegExp('(\\d+)\\s*(?:\\s*[-–—]\\s*|\\s+до\\s+)(\\d+)\\s*' + u, 'i');
   const singleRe = new RegExp('(\\d+)\\s*' + u, 'i');
   let totMin = 0, totMax = 0, found = false;
   for (const e of calcRulesItems()) {
     const text = [e.punishment, ...(e.punishments || [])].filter(Boolean).join('; ');
     if (!text) continue;
-    const ki = text.search(kw);
-    if (ki < 0) continue;
-    const seg = text.slice(ki);
-    let lo = null, hi = null, unitTxt = '';
-    const rm = seg.match(rangeRe);
-    if (rm) {
-      lo = Number(rm[1]); hi = Number(rm[2]); unitTxt = rm[0];
-    } else {
-      const sm = seg.match(singleRe);
-      if (sm) { lo = hi = Number(sm[1]); unitTxt = sm[0]; }
+    let ruleMin = null, ruleMax = null;
+    for (const seg of text.split(/\s*[|/;]\s*/)) {
+      if (!seg || !kw.test(seg)) continue;
+      let lo = null, hi = null, unitTxt = '';
+      const rm = seg.match(rangeRe);
+      if (rm) {
+        lo = Number(rm[1]); hi = Number(rm[2]); unitTxt = rm[0];
+      } else {
+        const sm = seg.match(singleRe);
+        if (sm) { lo = hi = Number(sm[1]); unitTxt = sm[0]; }
+      }
+      if (lo == null || !Number.isFinite(lo) || !Number.isFinite(hi)) continue;
+      const mult = !isDays && /час|ч\./i.test(unitTxt) ? 60 : 1;
+      lo *= mult; hi *= mult;
+      ruleMin = ruleMin == null ? lo : Math.min(ruleMin, lo);
+      ruleMax = ruleMax == null ? hi : Math.max(ruleMax, hi);
     }
-    if (lo == null || !Number.isFinite(lo) || !Number.isFinite(hi)) continue;
-    const mult = cmd !== 'ban' && /час/i.test(unitTxt) ? 60 : 1;
-    totMin += lo * mult;
-    totMax += hi * mult;
+    if (ruleMin == null) continue;
+    totMin += ruleMin;
+    totMax += ruleMax;
     found = true;
   }
   return found ? { min: totMin, max: totMax } : null;
@@ -1387,9 +1554,10 @@ function suggestTerm(cmd) {
 
 /* Подсказка под полем срока: суммарные мин/макс по отмеченным пунктам правил. */
 function termHintText(cmd) {
+  const def = adminCmdDef(cmd);
   const r = suggestRange(cmd);
-  if (!r) return '';
-  const unit = cmd === 'ban' ? 'дней' : 'мин';
+  if (!r || !def) return '';
+  const unit = def.unit || 'мин';
   return r.min === r.max
     ? `По статьям правил суммарно: ${r.min} ${unit}`
     : `По статьям правил суммарно: мин ${r.min} · макс ${r.max} (${unit})`;
@@ -1397,10 +1565,11 @@ function termHintText(cmd) {
 
 function adminLine() {
   const a = adminState;
-  const parts = ['/' + a.cmd];
+  const def = adminCmdDef(a.cmd);
+  const parts = ['/' + (def ? def.id : a.cmd)];
   parts.push(String(a.staticId || '').trim() || '___');
-  if (a.cmd !== 'warn') parts.push(String(a.term || '').trim() || '___');
-  if (a.cmd === 'jail') parts.push(a.weapon === '0' ? '0' : '1');
+  if (!(def && def.noTerm)) parts.push(String(a.term || '').trim() || '___');
+  if (def && def.id === 'jail') parts.push(a.weapon === '0' ? '0' : '1');
   let reason = buildReason();
   if (a.byOn) reason += (reason ? ' ' : '') + '/ by ' + (String(a.nick || '').trim() || '___');
   if (a.rtOn) reason += (reason ? ' ' : '') + `(r-t ${a.rtTime || '__:__'})`;
@@ -1410,18 +1579,19 @@ function adminLine() {
 
 function refreshAdminPreview() {
   const a = adminState;
+  const def = adminCmdDef(a.cmd);
   const pre = $('adminPreview');
   if (pre) pre.textContent = adminLine();
   const rs = $('adminReason');
   if (rs) rs.textContent = buildReason() || '(причина соберётся из отмеченных статей)';
   const tr = $('adminTermRow');
-  if (tr) tr.hidden = a.cmd === 'warn';
+  if (tr) tr.hidden = !def || def.noTerm;
   const wr = $('adminWeaponRow');
-  if (wr) wr.hidden = a.cmd !== 'jail';
+  if (wr) wr.hidden = !def || def.id !== 'jail';
   const lbl = $('adminTermLabel');
-  if (lbl) lbl.textContent = a.cmd === 'ban' ? 'Срок, дней' : 'Срок, минут';
+  if (lbl) lbl.textContent = def ? `Срок, ${def.unit}` : 'Срок';
   const r = suggestRange(a.cmd);
-  const unit = a.cmd === 'ban' ? 'дней' : 'мин';
+  const unit = (def && def.unit) || 'мин';
   const minEl = $('adminMinVal');
   if (minEl) minEl.textContent = r ? String(r.min) : '—';
   const maxEl = $('adminMaxVal');
@@ -1433,16 +1603,15 @@ function refreshAdminPreview() {
 
 function adminBuilderHtml() {
   const a = adminState;
-  const cmdOpts = [
-    ['jail', '/jail — тюрьма'],
-    ['mute', '/mute — мут'],
-    ['ban', '/ban — бан'],
-    ['warn', '/warn — варн'],
-  ]
-    .map(([v, t]) => `<option value="${v}"${a.cmd === v ? ' selected' : ''}>${t}</option>`)
+  const defs = adminCmdDefs();
+  if (!defs.some((c) => c.id === a.cmd)) a.cmd = defs[0].id;
+  const def = adminCmdDef(a.cmd);
+  const cmdOpts = defs
+    .map((c) => `<option value="${c.id}"${a.cmd === c.id ? ' selected' : ''}>${escHtml(c.label)}</option>`)
     .join('');
   const r = suggestRange(a.cmd);
-  const unit = a.cmd === 'ban' ? 'дней' : 'мин';
+  const unit = (def && def.unit) || 'мин';
+  const noTerm = Boolean(def && def.noTerm);
   return `
   <div class="admin-card">
     <div class="admin-card-title">Команда для админки</div>
@@ -1454,25 +1623,25 @@ function adminBuilderHtml() {
         <input type="text" data-admin="staticId" value="${escHtml(a.staticId || '')}" placeholder="напр. 12345" autocomplete="off" spellcheck="false" aria-label="Статик игрока">
       </label>
     </div>
-    <div id="adminTermRow"${a.cmd === 'warn' ? ' hidden' : ''}>
-      <div class="admin-field-label" id="adminTermLabel">${a.cmd === 'ban' ? 'Срок, дней' : 'Срок, минут'}</div>
+    <div id="adminTermRow"${noTerm ? ' hidden' : ''}>
+      <div class="admin-field-label" id="adminTermLabel">Срок, ${escHtml(unit)}</div>
       <div class="term-range">
         <button type="button" class="term-card" data-admin-suggest="min" title="Подставить минимальный суммарный срок по отмеченным статьям">
           <span class="term-card-label">Минимум по статьям</span>
           <b id="adminMinVal">${r ? r.min : '—'}</b>
-          <span class="term-card-unit">${r ? unit : 'нет срока в статьях'}</span>
+          <span class="term-card-unit">${r ? escHtml(unit) : 'нет срока в статьях'}</span>
         </button>
         <button type="button" class="term-card" data-admin-suggest="max" title="Подставить максимальный суммарный срок по отмеченным статьям">
           <span class="term-card-label">Максимум по статьям</span>
           <b id="adminMaxVal">${r ? r.max : '—'}</b>
-          <span class="term-card-unit">${r ? unit : 'нет срока в статьях'}</span>
+          <span class="term-card-unit">${r ? escHtml(unit) : 'нет срока в статьях'}</span>
         </button>
         <label class="admin-field term-own"><span>Свой срок</span>
-          <input type="number" min="0" data-admin="term" value="${escHtml(a.term || '')}" placeholder="${a.cmd === 'ban' ? 'дней' : 'минут'}" aria-label="Свой срок наказания">
+          <input type="number" min="0" data-admin="term" value="${escHtml(a.term || '')}" placeholder="${escHtml(unit)}" aria-label="Свой срок наказания">
         </label>
       </div>
     </div>
-    <label class="admin-field" id="adminWeaponRow"${a.cmd === 'jail' ? '' : ' hidden'}>
+    <label class="admin-field" id="adminWeaponRow"${def && def.id === 'jail' ? '' : ' hidden'}>
       <span>Изъять оружие</span>
       <select data-admin="weapon" aria-label="Изъять оружие при /jail: 1 — да, 0 — нет">
         <option value="1"${a.weapon !== '0' ? ' selected' : ''}>1 — да</option>
@@ -1560,6 +1729,8 @@ function entryFromResult(r) {
     stars: r.stars || 0,
     banDays: r.banDays || 0,
     term: r.term || null,
+    sentence: r.sentence || null,
+    parts: r.parts || [],
   };
 }
 
@@ -1577,6 +1748,8 @@ function entryFromArticle(doc, article) {
     stars: article.stars || 0,
     banDays: article.banDays || 0,
     term: article.term || null,
+    sentence: article.sentence || null,
+    parts: article.parts || [],
   };
 }
 
@@ -1599,7 +1772,7 @@ function calcItemRow({ e, i }) {
         ${e.punishment || (e.punishments || []).length ? `<span>${escHtml(clipLine((e.punishments || []).join('; ') || e.punishment, 110))}</span>` : ''}
         ${tm ? `<span class="pen-chip term">≈ ${tm.min === tm.max ? tm.min : tm.min + '–' + tm.max} мин</span>` : ''}
         ${fr ? `<span class="pen-chip fine">штраф ${fr.min === fr.max ? fmtMoney(fr.min) : fmtMoney(fr.min) + '–' + fmtMoney(fr.max)}</span>` : ''}
-        ${e.stars ? `<span class="pen-chip ban">${escHtml(starsText(e.stars))} запрет ${banText(e.stars, e.banDays)}</span>` : ''}
+        ${e.stars ? `<span class="pen-chip ${isBanServer() ? 'ban' : 'wanted'}">${escHtml(starChipText(e.stars))}</span>` : ''}
       </div>
     </div>
     <button class="ghost icon calc-remove" data-calc-remove="${i}" title="Убрать из калькулятора" aria-label="Убрать ст. ${escHtml(e.num)} из калькулятора">✕</button>
@@ -1618,20 +1791,27 @@ function renderCalcPunish(body) {
   if (mode !== 'laws') {
     body.innerHTML = `<div class="admin-notice">
       <b>IC-наказания работают только во вкладке «Законы».</b>
-      <p>Срок, штрафы и строка для протокола считаются по статьям УК, ДК и АК. Пункты правил — в OOC-калькуляторе (он доступен только во вкладке «Правила»).</p>
+      <p>Срок, штрафы и строка для протокола считаются по статьям УК, ДК, АК и УПК. Пункты правил — в OOC-калькуляторе (он доступен только во вкладке «Правила»).</p>
       <button class="ghost" type="button" data-calc-goto-laws>Перейти во вкладку «Законы»</button>
     </div>`;
     return;
   }
   const lawIdx = calcLawIdx();
+  const banMode = isBanServer();
+  const s = srv();
   if (!lawIdx.length) {
+    const emptyNote = banMode
+      ? 'Срок считается по пересчёту: 1 год лишения свободы = 30 минут, 1 месяц = 3 минуты. Звёзды статьи дают срок запрета на госслужбу (ст. 4.13 УК), в итог берётся максимальный.'
+      : (serverId() === 'rmrp'
+        ? `Срок считается по нормам УК РФ; в КоАП 1 игровой день = 1 реальная минута. ${SPRP_DECODE}: звёзды показывают приоритет розыска.`
+        : 'Сроки и штрафы берутся из статей кодекса; явные OOC-минуты и розыскные звёзды учитываются как указано в законе.');
     body.innerHTML = calcItems.length
       ? `<div class="calc-empty">
           <p><b>Здесь только законы.</b> Отмечены пункты правил — они считаются во вкладке «OOC · Админка» (доступна только во вкладке «Правила»).</p>
         </div>`
       : `<div class="calc-empty">
-          <p><b>Пока пусто.</b> Отметьте статьи УК, ДК, АК кнопкой «<b>+</b>» в результатах поиска, в тексте кодекса или «+ Калькулятор» в карточке статьи — например, найдите <button class="ghost small" data-calc-search="§6.2" type="button">§6.2</button>.</p>
-          <p class="calc-note">Срок считается по пересчёту: 1 год лишения свободы = 30 минут, 1 месяц = 3 минуты. Звёзды статьи дают срок запрета на госслужбу (ст. 4.13 УК), в итог берётся максимальный.</p>
+          <p><b>Пока пусто.</b> Отметьте статьи УК, ДК, АК и УПК кнопкой «<b>+</b>» в результатах поиска, в тексте кодекса или «+ Калькулятор» в карточке статьи — например, найдите <button class="ghost small" data-calc-search="${serverId() === 'rmrp' ? '§38' : '§6.2'}" type="button">${serverId() === 'rmrp' ? '§38' : '§6.2'}</button>.</p>
+          <p class="calc-note">${emptyNote}</p>
           <p class="calc-note">Пункты правил складываются в OOC-калькуляторе — он доступен только во вкладке «Правила».</p>
         </div>`;
     return;
@@ -1640,20 +1820,24 @@ function renderCalcPunish(body) {
     [0, 10, 25, 33, 50].map((v) => `<option value="${v}"${v === Number(cur) ? ' selected' : ''}>${v}%</option>`).join('');
   const t = calcTotals();
   const itemRows = lawIdx.map(calcItemRow).join('');
+  const fineCodes = Object.keys(t.byCode).filter((c) => t.byCode[c] && t.byCode[c].hasFine);
+  const starTotal = banMode
+    ? `${t.maxStars ? `<div class="calc-total"><span class="calc-total-label">Запрет на госслужбу</span><b>${escHtml(starsText(t.maxStars))} ${t.banYears} лет</b><span class="calc-total-sub">${t.banDays ? `${t.banDays} дн. · ` : ''}по самой тяжёлой статье</span></div>` : ''}`
+    : (t.maxStars ? `<div class="calc-total"><span class="calc-total-label">${isSprpServer() ? 'Максимальный розыск по СПРП' : 'Максимальный розыск'}</span><b>${escHtml(starsText(t.maxStars, isSprpServer() ? Math.max(5, t.maxStars) : 5))}</b><span class="calc-total-sub">${isSprpServer() ? `${SPRP_DECODE} · ` : ''}по самой тяжёлой статье</span></div>` : '');
 
   body.innerHTML = `
     <div class="calc-items">${itemRows}</div>
     <div class="calc-totals">
       ${t.hasSentence || t.hasTerm ? `<div class="calc-total"><span class="calc-total-label">Суммарный срок</span><b>${t.hasSentence ? fmtSentence(t.sentMin) + (t.sentMin !== t.sentMax ? ' – ' + fmtSentence(t.sentMax) : '') : '—'}</b>${t.hasTerm ? `<span class="calc-total-sub">≈ ${Math.round(t.termMin)}${t.termMin !== t.termMax ? '–' + Math.round(t.termMax) : ''} мин реального времени</span>` : ''}</div>` : ''}
-      ${t.hasFine ? `<div class="calc-total"><span class="calc-total-label">Суммарный штраф</span><b>${t.fineMin === t.fineMax ? fmtMoney(Math.round(t.fineMin)) : fmtMoney(Math.round(t.fineMin)) + ' – ' + fmtMoney(Math.round(t.fineMax))}</b>${['УК', 'ДК', 'АК'].filter((c) => t.byCode[c] && t.byCode[c].hasFine).length > 1 ? `<span class="calc-total-sub">${['УК', 'ДК', 'АК'].filter((c) => t.byCode[c] && t.byCode[c].hasFine).map((c) => `${c} ${t.byCode[c].fMin * t.factor === t.byCode[c].fMax * t.factor ? fmtMoney(Math.round(t.byCode[c].fMin * t.factor)) : fmtMoney(Math.round(t.byCode[c].fMin * t.factor)) + '–' + fmtMoney(Math.round(t.byCode[c].fMax * t.factor))}`).join(' · ')}</span>` : ''}</div>` : ''}
-      ${t.maxStars ? `<div class="calc-total"><span class="calc-total-label">Запрет на госслужбу</span><b>${escHtml(starsText(t.maxStars))} ${t.banYears} лет</b><span class="calc-total-sub">${t.banDays ? `${t.banDays} дн. · ` : ''}по самой тяжёлой статье</span></div>` : ''}
+      ${t.hasFine ? `<div class="calc-total"><span class="calc-total-label">Суммарный штраф</span><b>${t.fineMin === t.fineMax ? fmtMoney(Math.round(t.fineMin)) : fmtMoney(Math.round(t.fineMin)) + ' – ' + fmtMoney(Math.round(t.fineMax))}</b>${fineCodes.length > 1 ? `<span class="calc-total-sub">${fineCodes.map((c) => `${c} ${t.byCode[c].fMin * t.factor === t.byCode[c].fMax * t.factor ? fmtMoney(Math.round(t.byCode[c].fMin * t.factor)) : fmtMoney(Math.round(t.byCode[c].fMin * t.factor)) + '–' + fmtMoney(Math.round(t.byCode[c].fMax * t.factor))}`).join(' · ')}</span>` : ''}</div>` : ''}
+      ${starTotal}
       ${t.factor !== 1 ? `<div class="calc-total"><span class="calc-total-label">Коэффициент</span><b>× ${t.factor.toFixed(2)}</b><span class="calc-total-sub">смягчающие / рецидив</span></div>` : ''}
     </div>
     <div class="calc-protocol-label">Строка для протокола</div>
     <pre class="calc-protocol" id="calcProtocol">${escHtml(protocolLine())}</pre>
     <div class="calc-controls">
       <div class="calc-group">
-        <div class="calc-group-title">Смягчающие обстоятельства <span>(АК, ст. 3.3)</span></div>
+        <div class="calc-group-title">Смягчающие обстоятельства ${serverId() === 'nova-sa' ? '<span>(АК, ст. 3.3)</span>' : ''}</div>
         ${MITIGATING.map((m, i) => `<label class="check"><input type="checkbox" data-mit="${i}"${calcFlags.mit && calcFlags.mit[i] ? ' checked' : ''}><span>${escHtml(m)}</span></label>`).join('')}
         <label class="calc-pct">Скидка к сроку и штрафу
           <select id="calcMitPct" aria-label="Процент смягчения">${pctOptions(calcFlags.mitPct)}</select>
@@ -1665,16 +1849,17 @@ function renderCalcPunish(body) {
         <label class="calc-pct">Надбавка к сроку и штрафу
           <select id="calcRecPct" aria-label="Процент надбавки за рецидив">${pctOptions(calcFlags.recPct)}</select>
         </label>
-        <p class="calc-note">В УК числовых коэффициентов за смягчающие и рецидив нет (ст. 4.3 — только их учёт при назначении). Проценты здесь — настройка под практику сервера; по умолчанию ничего не применяется.</p>
+        <p class="calc-note">В законодательстве сервера ${escHtml(s.label)} числовых коэффициентов за смягчающие и рецидив нет — это учёт обстоятельств при назначении. Проценты здесь — настройка под практику сервера; по умолчанию ничего не применяется.</p>
       </div>
     </div>`;
 }
 
 function renderCalcAdmin(body) {
+  const cmdsTxt = serverId() === 'rmrp' ? '/demorgan, /ban, /mute и /warn' : '/jail, /mute, /ban и /warn';
   if (mode !== 'rules') {
     body.innerHTML = `<div class="admin-notice">
       <b>OOC-админка работает только во вкладке «Правила».</b>
-      <p>Команды /jail, /mute, /ban и /warn строятся по пунктам правил. Законы (УК, ДК, АК) считаются в IC-калькуляторе (только во вкладке «Законы»).</p>
+      <p>Команды ${escHtml(cmdsTxt)} строятся по пунктам правил. Законы (УК, ДК, АК, УПК) считаются в IC-калькуляторе (только во вкладке «Законы»).</p>
       <button class="ghost" type="button" data-calc-goto-rules>Перейти во вкладку «Правила»</button>
     </div>`;
     return;
@@ -1715,9 +1900,230 @@ function openCalc() {
 
 /* ------------------------------ таймер задержания ------------------------------ */
 
-const TIMER_DEADLINES = [
-  { sec: 3600, label: 'Срок задержания — не более 1 часа (ПК 5.2)' },
-];
+/* Профили процессуальных сроков, прав и чек-листов по серверам. */
+const TIMER_PROFILES = {
+  'nova-sa': {
+    deadlines: [{ sec: 3600, label: 'Срок задержания — не более 1 часа (ПК 5.2)' }],
+    note:
+      'Пауза останавливает срок: в него не включаются ожидание адвоката и прокурора, конфиденциальная беседа, допрос и просмотр видео (ПК 5.2). КПЗ здесь ни при чём: по ст. 4.5 УК виновный помещается в КПЗ как в пенитенциарное учреждение — это время отбывания наказания (комментарии законодателя: КПЗ до 30 мин), а не срок задержания.',
+    rightsLabel: 'Права задержанного — ПК 5.5',
+    rightsTarget: { code: 'ПК', num: '5.5' },
+    mirandaTarget: { code: 'ПК', num: '5.5' },
+    mirandaMeta: 'ПК, статья 5.5 — карточка Миранды одним кликом',
+    mirandaBtn: 'Права Миранды',
+    mirandaBtnTitle: 'Карточка прав задержанного (ПК 5.5)',
+    timerMeta: 'Процессуальные сроки ПК: адвокат — 3/5 мин, прокурор и начальство — по 10 мин отдельными подтаймерами, задержание — 1 час',
+    subs: {
+      lawyer: { title: 'Адвокат', art: 'ПК 5.8', callSec: 180, arriveSec: 300, fromRequest: false, callName: 'ответа адвоката', arriveName: 'прибытия адвоката' },
+      prosecutor: { title: 'Прокурор', art: 'ПК 5.13', callSec: 600, arriveSec: 600, fromRequest: true, callName: 'подтверждения от прокурора', arriveName: 'прибытия прокурора' },
+      boss: { title: 'Начальство', art: 'ПК 5.13', callSec: 600, arriveSec: 600, fromRequest: true, callName: 'подтверждения от начальства', arriveName: 'прибытия начальства' },
+    },
+    checks: {
+      detain: {
+        title: 'Законное задержание',
+        meta: 'ПК, глава 5 · отмечайте шаги по ходу дела',
+        steps: [
+          { t: 'Есть законное основание: застигнут при преступлении или со следами, ≥3 свидетеля с доказательствами, видеозапись, действующий ордер, розыск/ориентировка, существенные факты', num: '5.1' },
+          { t: 'При необходимости применить наручники', num: '5.4' },
+          { t: 'Представиться, предъявить служебное удостоверение или идентификационный знак (жетон, бейдж)', num: '5.4' },
+          { t: 'Разъяснить основание и предполагаемые нарушенные статьи; по ордеру — назвать номер и дату публикации', num: '5.4' },
+          { t: 'Первичный личный обыск; установить личность (маску при необходимости снять принудительно)', num: '5.4' },
+          { t: 'Разъяснить права задержанного — карточка Миранды', num: '5.5', miranda: true },
+          { t: 'Требует адвоката — запрос в рацию и State; ответ обязан прийти за 3 минуты, прибытие — за 5 минут, иначе после решения о виновности можно переходить к наказанию', num: '5.8', subs: ['lawyer'] },
+          { t: 'Уведомить прокурора и руководство по рации департамента — ожидаются в течение 10 минут с момента запроса; кто прибыл, тот и принимает решение о виновности', num: '5.13', subs: ['prosecutor', 'boss'] },
+          { t: 'Доставить в пенитенциарное учреждение или допросную; вторичный обыск при необходимости', num: '5.4' },
+          { t: 'Вести видеозапись: разъяснять адвокату причины и действия, предъявлять запись по требованию', num: '5.11' },
+          { t: 'Срок задержания — не более 1 часа с момента фактического ограничения свободы (таймер — кнопка «Таймер»)', num: '5.2', timer: true },
+          { t: 'Подозрение не подтвердилось, нет доказательств или срок истёк — освободить', num: '5.3' },
+        ],
+      },
+      search: {
+        title: 'Законный обыск',
+        meta: 'ПК, глава 7 · личный, транспорта, жилища',
+        steps: [
+          { t: 'Личный обыск — только при законном задержании, по ордеру прокуратуры или в прямо предусмотренном законом случае', num: '7.1' },
+          { t: 'Обыск транспортного средства — ориентировка, незаконные предметы у водителя при личном обыске, ордер, розыск использующего лица и др.', num: '7.2' },
+          { t: 'Предъявить удостоверение, разъяснить основание, назвать номер ордера; ход обыска и найденное фиксируются на видео', num: '7.3' },
+          { t: 'Жилище и частная собственность — ордер судьи или Генерального прокурора', num: '7.4' },
+          { t: 'Без ордера — только неотложность: до входа зафиксировать факты на видео и объяснить, почему ордер приведёт к утрате цели', num: '7.4' },
+          { t: 'Без ордера — не позднее 1 часа направить рапорт в Генпрокуратуру с записью', num: '7.5' },
+          { t: 'Только легальное оружие/имущество с лицензиями не изымать (изъятие — при помещении в пенитенциарное учреждение)', num: '7.6' },
+          { t: 'Обнаружено нелегальное — изъятию подлежит всё найденное оружие и предметы, включая легальное', num: '7.7' },
+        ],
+      },
+    },
+  },
+  'nova-mirage': {
+    deadlines: [{ sec: 3600, label: 'Срок задержания — не более 1 часа (ПК 19, 25 ч. 1 п. «г»)' }],
+    note:
+      'Пауза останавливает срок: в него не включаются допрос, конфиденциальная беседа с адвокатом, разбирательство с ОГП/руководством, обыск имущества и просмотр видеофиксации (ПК 25 ч. 2). При вызове частного адвоката процессуальный час замораживается до его прибытия; при задержании госслужащего ожидание руководства/ОГП — не более 15 минут (ПК 24 ч. 1).',
+    rightsLabel: 'Права задерживаемого — ПК 27',
+    rightsTarget: { code: 'ПК', num: '27' },
+    mirandaTarget: { code: 'ПК', num: '22' },
+    mirandaMeta: 'ПК, статья 22 — правило Миранды одним кликом',
+    mirandaBtn: 'Правило Миранды',
+    mirandaBtnTitle: 'Карточка правила Миранды (ПК 22)',
+    timerMeta: 'Процессуальные сроки ПК: задержание — до 1 часа (ПК 19), адвокат — ответ 5 / прибытие 10 мин, руководство/ОГП — до 15 мин',
+    subs: {
+      lawyer: { title: 'Адвокат', art: 'ПК 21 ч. 3–4', callSec: 300, arriveSec: 600, fromRequest: false, callName: 'ответа адвоката (5 мин)', arriveName: 'прибытия адвоката' },
+      prosecutor: { title: 'Прокурор / ОГП', art: 'ПК 24 ч. 1', callSec: 900, arriveSec: 900, fromRequest: true, callName: 'ответа прокурора / ОГП', arriveName: 'прибытия прокурора / ОГП' },
+      boss: { title: 'Руководство', art: 'ПК 24 ч. 1', callSec: 900, arriveSec: 900, fromRequest: true, callName: 'ответа руководства', arriveName: 'прибытия руководства' },
+    },
+    checks: {
+      detain: {
+        title: 'Законное задержание',
+        meta: 'ПК, глава IV · отмечайте шаги по ходу дела',
+        steps: [
+          { t: 'Есть законное основание: застигнут при преступлении/со следами, фото/видео, нормативный документ или указ уполномоченного, существенные факты (ПК 20 ч. 1)', num: '20' },
+          { t: 'При необходимости надеть наручники; предъявить удостоверение, нашивку, жетон или служебный бейдж (ПК 21 ч. 1)', num: '21' },
+          { t: 'Разъяснить основания и статьи, зачитать правило Миранды (ПК 21 ч. 1 п. «г», ПК 22 ч. 1)', num: '22', miranda: true },
+          { t: 'Первичный обыск на усмотрение сотрудника: колющие/режущие предметы, оружие, наркотики, взрывчатка (ПК 21 ч. 1, ч. 7)', num: '21' },
+          { t: 'Установить личность; при маске/капюшоне — установление личности (ПК 20 ч. 5, ПК 21 ч. 1)', num: '20' },
+          { t: 'Требует адвоката по рации: нет ответа 5 минут — задержание продолжается, право реализовано; ответил — процессуальный час приостанавливается (ПК 21 ч. 3)', num: '21', subs: ['lawyer'] },
+          { t: 'Частный адвокат: телефонный разговор до 3 минут, процессуальный час замораживается; не прибыл за 10 минут после звонка — право реализовано (ПК 21 ч. 4)', num: '21' },
+          { t: 'Один телефонный звонок до 3 минут в присутствии сотрудника (ПК 21 ч. 6, ПК 27 ч. 1 «а»)', num: '27' },
+          { t: 'Задержан госслужащий — вызвать руководство и Офис Генпрокурора; ожидание замораживает срок, но не более 15 минут (ПК 24 ч. 1)', num: '24', subs: ['prosecutor', 'boss'] },
+          { t: 'Вести видеофиксацию задержания; разъяснять причины задержанному, адвокату, прокурору, руководству (ПК 26)', num: '26' },
+          { t: 'Срок задержания — не более 1 часа с момента фактического ограничения свободы (таймер — кнопка «Таймер»)', num: '19', timer: true },
+          { t: 'Нет подозрения, нет лишения свободы, нарушена ст. 20 или прошло более 1 часа без наказания — освободить (ПК 25 ч. 1)', num: '25' },
+        ],
+      },
+      search: {
+        title: 'Законный обыск',
+        meta: 'ПК, главы VII–IX · личный обыск, ТС, жилище',
+        steps: [
+          { t: 'Личный обыск — при задержании/аресте либо при подозрении на запрещённые предметы на территории госоргана; досмотр на КПП NG и в Мэрии USSS (ПК 50)', num: '50' },
+          { t: 'Обыск управляемого ТС без ордера: преследование, оружие/боеприпасы/спецсредства/наркотики, рыболовные территории с владельцем, ориентировка, NG на охраняемом объекте, ТС без госучёта (ПК 51)', num: '51' },
+          { t: 'Жилище: осмотр с согласия/по акту, обыск — по судебному решению или ордеру; неотложные случаи — по ПК 52', num: '52' },
+          { t: 'Ордер Search Access выдаёт судья, Генеральный прокурор или его заместитель (ПК 52 ч. 2)', num: '52' },
+          { t: 'Вскрытие помещений при отказе; прокурор вправе запретить покидать место и общаться (ПК 52 ч. 3–4)', num: '52' },
+          { t: 'Изъятие предметов и документов; видеофиксация процессуальных действий (ПК 53, 55)', num: '53' },
+        ],
+      },
+    },
+  },
+  'nova-newera': {
+    deadlines: [{ sec: 3600, label: 'Срок задержания — не более 1 часа (ПК 15 ч. 1, 20 ч. 1)' }],
+    note:
+      'Пауза останавливает срок: в него не включаются допрос/экспертиза, адвокат, ожидание ОГП/руководства, обыск имущества и просмотр видеофиксации (ПК 20 ч. 2). Задержание — не более 1 часа (ПК 15 ч. 1); при задержании госслужащего ожидание руководства и ОГП — не более 15 минут (ПК 19 ч. 1).',
+    rightsLabel: 'Права задерживаемого — ПК 22',
+    rightsTarget: { code: 'ПК', num: '22' },
+    mirandaTarget: { code: 'ПК', num: '17' },
+    mirandaMeta: 'ПК, статья 17 ч. 3 — правило Миранды одним кликом',
+    mirandaBtn: 'Правило Миранды',
+    mirandaBtnTitle: 'Карточка правила Миранды (ПК 17 ч. 3)',
+    timerMeta: 'Процессуальные сроки ПК: задержание — до 1 часа (ПК 15), адвокат — ответ 5 / прибытие 10 мин, ОГП/руководство — до 15 мин',
+    subs: {
+      lawyer: { title: 'Адвокат', art: 'ПК 17 ч. 4.1–4.2', callSec: 300, arriveSec: 600, fromRequest: false, callName: 'ответа адвоката (5 мин)', arriveName: 'прибытия адвоката' },
+      prosecutor: { title: 'Прокурор / ОГП', art: 'ПК 19 ч. 1', callSec: 900, arriveSec: 900, fromRequest: true, callName: 'ответа прокурора / ОГП', arriveName: 'прибытия прокурора / ОГП' },
+      boss: { title: 'Руководство', art: 'ПК 19 ч. 1', callSec: 900, arriveSec: 900, fromRequest: true, callName: 'ответа руководства', arriveName: 'прибытия руководства' },
+    },
+    checks: {
+      detain: {
+        title: 'Законное задержание',
+        meta: 'ПК, главы IV–VII · отмечайте шаги по ходу дела',
+        steps: [
+          { t: 'Есть законное основание: застигнут госслужащим, ≥3 свидетеля, ордер, требование Генпрокурора/зама, розыск, существенные факты (ПК 16 ч. 1)', num: '16' },
+          { t: 'Надеть наручники; предъявить удостоверение, нашивку, жетон или служебный бейдж (ПК 17 ч. 1)', num: '17' },
+          { t: 'Разъяснить основания и статьи, зачитать правило Миранды (ПК 17 ч. 1, ч. 3)', num: '17', miranda: true },
+          { t: 'Первичный обыск на усмотрение сотрудника; установить личность и проверить по базам (ПК 17 ч. 1)', num: '17' },
+          { t: 'Адвокат по рации: нет ответа 5 минут — задержание продолжается, право реализовано; частный адвокат: разговор до 5 минут, процессуальный час замораживается; не прибыл за 10 минут — право реализовано (ПК 17 ч. 4.1–4.2)', num: '17', subs: ['lawyer'] },
+          { t: 'Один телефонный звонок до 5 минут в присутствии сотрудника; если звонок для вызова адвоката — уведомить о его приезде (ПК 17 ч. 4–5, ПК 22 ч. 1 «а»)', num: '22' },
+          { t: 'Задержан госслужащий — вызвать руководство и ОГП; ожидание замораживает срок не более 15 минут; нет ответа/не может прибыть — освободить и обратиться в ОГП (ПК 19 ч. 1)', num: '19', subs: ['prosecutor', 'boss'] },
+          { t: 'Вести видеофиксацию, разъяснять основания адвокату/прокурору/руководству, предоставлять запись по требованию (ПК 23)', num: '23' },
+          { t: 'Доставить в участок/место следствия; при необходимости вторичный обыск и изъятие запрещённых предметов (ПК 17 ч. 1, 17.1)', num: '17.1' },
+          { t: 'Срок задержания — не более 1 часа с момента фактического ограничения свободы (таймер — кнопка «Таймер»)', num: '15', timer: true },
+          { t: 'Нет подозрения, нет лишения свободы, нарушена ч. 1 ст. 16, прошло более 1 часа без наказания или истёк срок ожидания ОГП — освободить (ПК 20 ч. 1)', num: '20' },
+        ],
+      },
+      search: {
+        title: 'Законный обыск',
+        meta: 'ПК, статьи 28–29, 4 · личный обыск, ТС, жилище',
+        steps: [
+          { t: 'Личный обыск — при задержании/аресте либо при подозрении на запрещённые предметы на территории госоргана; досмотр на КПП NG и в Мэрии USSS (ПК 28)', num: '28' },
+          { t: 'Обыск управляемого ТС без ордера: преследование, оружие/боеприпасы/спецсредства/наркотики, рыболовство с владельцем, ориентировка, NG на объекте, ТС без госучёта (ПК 29)', num: '29' },
+          { t: 'Жилище и частная собственность — решение суда, ордер суда, ордер Генпрокурора или его заместителя (ПК 4 ч. 2)', num: '4' },
+          { t: 'Без ордера — только неотложные случаи: решение сотрудника, уведомить прокурора не позднее 1 часа (ПК 4 ч. 2)', num: '4' },
+          { t: 'Нежилое имущество — суд, Генпрокурор или его заместитель (ПК 4 ч. 2)', num: '4' },
+          { t: 'Изъятие запрещённых предметов, протокол и видеофиксация (ПК 17.1, 23)', num: '17.1' },
+        ],
+      },
+    },
+  },
+  rmrp: {
+    deadlines: [
+      { sec: 900, label: 'Предварительное задержание — не более 15 минут (ПК РФ 6.3)' },
+      { sec: 3600, label: 'Задержание — не более 60 минут (ПК РФ 6.1)' },
+    ],
+    note:
+      'Задержание — не более 60 минут с момента фактического задержания (ПК РФ 6.1), предварительное задержание — не более 15 минут (ПК РФ 6.3). Права задержанного реализуются последовательно: один телефонный звонок до 2 минут, конфиденциальная беседа с адвокатом до 5 минут (ПК РФ 8.1, 9.3–9.5). Государственный адвокат прибывает в течение 5 минут (9.6); вызов СК/прокуратуры/руководства — ответ 5 минут, приезд 10 минут (10.3).',
+    rightsLabel: 'Права задержанного — ПК РФ 8',
+    rightsTarget: { code: 'ПК', num: '8' },
+    mirandaTarget: { code: 'ПК', num: '8' },
+    mirandaMeta: 'ПК РФ, статья 8 — права задержанного',
+    mirandaBtn: 'Права задержанного',
+    mirandaBtnTitle: 'Карточка прав задержанного (ПК РФ 8)',
+    timerMeta: 'Процессуальные сроки ПК РФ: задержание — до 60 мин, предварительное — до 15 мин, адвокат — 5 мин, СК/прокуратура/руководство — 5/10 мин',
+    subs: {
+      lawyer: { title: 'Адвокат', art: 'ПК РФ 8.1, 9.6', callSec: 300, arriveSec: 300, fromRequest: true, callName: 'ответа адвоката', arriveName: 'прибытия адвоката' },
+      prosecutor: { title: 'Прокурор / СК', art: 'ПК РФ 10.3', callSec: 300, arriveSec: 600, fromRequest: true, callName: 'ответа прокурора / СК', arriveName: 'прибытия прокурора / СК' },
+      boss: { title: 'Руководство', art: 'ПК РФ 10.3', callSec: 300, arriveSec: 600, fromRequest: true, callName: 'ответа руководства', arriveName: 'прибытия руководства' },
+    },
+    checks: {
+      detain: {
+        title: 'Законное задержание',
+        meta: 'ПК РФ, глава II · отмечайте шаги по ходу дела',
+        steps: [
+          { t: 'Есть основание: застигнут при правонарушении/сразу после (если санкция — админарест или лишение свободы), 3+ потерпевших/очевидцев, следы на лице/одежде/жилище, производство допроса приводом или с задержанием по ст. 39 УПК РФ (ПК РФ 7.1)', num: '7' },
+          { t: 'Применить спецсредства (при необходимости ЭШУ), наручники или дубинку; представиться (удостоверение, должность, звание, фамилия; засекреченные — жетон, номер, позывной); огласить перечень инкриминируемых статей (ПК РФ 10.1)', num: '10' },
+          { t: 'Провести личный обыск для выявления нелегальных предметов; при обнаружении инкриминировать соответствующую статью (ПК РФ 10.1)', num: '10' },
+          { t: 'Огласить (по требованию) права задержанного — карточка прав (ПК РФ 8.1, 8.4)', num: '8', miranda: true },
+          { t: 'Права реализуются последовательно: один телефонный звонок любому лицу до 2 минут (наручники ослабить/пристегнуть к сотруднику), конфиденциальная беседа с адвокатом до 5 минут (ПК РФ 8.1, 9.1–9.5)', num: '9' },
+          { t: 'Государственный адвокат: если задержанный заявил о вызове — адвокат прибывает в течение 5 минут; процессуальные действия приостанавливаются (ПК РФ 9.6)', num: '9', subs: ['lawyer'] },
+          { t: 'Задержание сотрудника госорганизации: вызвать сотрудника СК России/прокуратуры и руководство — ожидание ответа 5 минут, приезда 10 минут (ПК РФ 10.3, 12)', num: '10', subs: ['prosecutor', 'boss'] },
+          { t: 'Задержание — не более 60 минут; предварительное задержание — не более 15 минут (таймер — кнопка «Таймер»)', num: '6', timer: true },
+          { t: 'Освободить при недостаточности доказательств, отсутствии предусмотренного лишения свободы или истечении срока задержания (ПК РФ 14)', num: '14' },
+        ],
+      },
+      search: {
+        title: 'Законный обыск',
+        meta: 'ПК РФ, главы III–IV и УПК РФ · личный обыск, жилище, ТС',
+        steps: [
+          { t: 'Личный обыск — при задержании, аресте, ЧП/военном положении или в условиях КТО (ПК РФ 19)', num: '19' },
+          { t: 'Обыск жилища и ТС — при законных основаниях и в установленном порядке; копия протокола вручается лицу (ПК РФ 20)', num: '20' },
+          { t: 'Основания и порядок обыска, выемки — по УПК РФ; постановление следователя/дознавателя (УПК РФ 38)', num: '38', code: 'УПК' },
+          { t: 'Законное требование сотрудника правоохранительного органа обязательно для исполнения (ПК РФ 21)', num: '21' },
+          { t: 'Изъятые предметы и документы — по протоколу; передача процессуальных действий — по ПК РФ 22', num: '22' },
+        ],
+      },
+    },
+  },
+};
+
+let TIMER_DEADLINES = [];
+let SUB_DEFS = {};
+let CHECKS = {};
+let TERM_PROFILE = null;
+
+function applyTimerProfile() {
+  const p = TIMER_PROFILES[serverId()] || TIMER_PROFILES['nova-sa'];
+  TERM_PROFILE = p;
+  TIMER_DEADLINES = p.deadlines;
+  SUB_DEFS = p.subs;
+  CHECKS = p.checks;
+  const tm = $('timerMeta');
+  if (tm) tm.textContent = p.timerMeta;
+  const mm = $('mirandaMeta');
+  if (mm) mm.textContent = p.mirandaMeta;
+  const mb = $('timerMiranda');
+  if (mb) {
+    mb.textContent = p.mirandaBtn;
+    mb.title = p.mirandaBtnTitle;
+  }
+  const mt = $('mirandaTitle');
+  if (mt) mt.textContent = p.mirandaBtn;
+}
+
 let timerRunning = false;
 let timerStartTs = 0;
 let timerAccum = 0;
@@ -1740,20 +2146,26 @@ function fmtClock(sec) {
   return h > 0 ? `${h}:${p2(m)}:${p2(s)}` : `${p2(m)}:${p2(s)}`;
 }
 
+function currentTimerProfile() {
+  return TERM_PROFILE || TIMER_PROFILES[serverId()] || TIMER_PROFILES['nova-sa'];
+}
+
 function renderTimer() {
   const body = $('timerBody');
   if (!body) return;
+  const prof = currentTimerProfile();
+  applyTimerProfile();
   body.innerHTML = `
     <div class="timer-clock" id="timerClock" aria-live="off">00:00</div>
     <div class="timer-controls">
       <button class="ghost primary-wide-inline" id="timerToggle" type="button">▶ Старт</button>
       <button class="ghost" id="timerReset" type="button">Сброс</button>
     </div>
-    <p class="calc-note">Пауза останавливает срок: в него не включаются ожидание адвоката и прокурора, конфиденциальная беседа, допрос и просмотр видео (ПК 5.2). КПЗ здесь ни при чём: по ст. 4.5 УК виновный помещается в КПЗ как в пенитенциарное учреждение — это время отбывания наказания (комментарии законодателя: КПЗ до 30 мин), а не срок задержания.</p>
+    <p class="calc-note">${escHtml(prof.note)}</p>
     <div class="timer-marks" id="timerMarks"></div>
     <div class="calc-protocol-label">Подтаймеры вызовов</div>
     <div class="sub-timers">${['lawyer', 'prosecutor', 'boss'].map((k) => subTimerHtml(k)).join('')}</div>
-    <div class="calc-protocol-label">Права задержанного — ПК 5.5</div>
+    <div class="calc-protocol-label">${escHtml(prof.rightsLabel)}</div>
     <div class="rights-card markdown" id="timerRights">Загружаю карточку прав…</div>`;
   timerBuilt = true;
   updateTimerUI();
@@ -1764,7 +2176,8 @@ function updateTimerUI() {
   if (!clock) return;
   const el = timerElapsed();
   clock.textContent = fmtClock(el);
-  clock.classList.toggle('over', el >= 3600);
+  const lastSec = TIMER_DEADLINES.length ? TIMER_DEADLINES[TIMER_DEADLINES.length - 1].sec : 3600;
+  clock.classList.toggle('over', el >= lastSec);
   const marks = $('timerMarks');
   if (marks) {
     marks.innerHTML = TIMER_DEADLINES.map((d, i) => {
@@ -1809,13 +2222,7 @@ function resetTimer() {
   updateTimerUI();
 }
 
-/* ----------------------- подтаймеры вызовов (ПК 5.8 / 5.13) ----------------------- */
-
-const SUB_DEFS = {
-  lawyer: { title: 'Адвокат', art: 'ПК 5.8', callSec: 180, arriveSec: 300, fromRequest: false, callName: 'ответа адвоката', arriveName: 'прибытия адвоката' },
-  prosecutor: { title: 'Прокурор', art: 'ПК 5.13', callSec: 600, arriveSec: 600, fromRequest: true, callName: 'подтверждения от прокурора', arriveName: 'прибытия прокурора' },
-  boss: { title: 'Начальство', art: 'ПК 5.13', callSec: 600, arriveSec: 600, fromRequest: true, callName: 'подтверждения от начальства', arriveName: 'прибытия начальства' },
-};
+/* ----------------------- подтаймеры вызовов ----------------------- */
 
 function newSub() {
   return { phase: 'idle', t0: 0, bank: 0, reqT0: 0, reqBank: 0, firedCall: false, firedArrive: false };
@@ -1979,26 +2386,36 @@ function onSubClick(e) {
 async function ensureRightsLoaded() {
   if (rightsLoaded || rightsLoading) return;
   rightsLoading = true;
-  const fallback =
-    '<p>Вы имеете право хранить молчание. Всё, что вы скажете, может и будет использовано против вас. Вы имеете право на адвоката.</p><p>Если права не ясны — сотрудник обязан разъяснить повторно (ПК 5.5.1).</p>';
-  try {
-    const pc = DOCS.find((d) => d.code === 'ПК');
-    let html = '';
-    if (pc) {
-      const data = await api.getArticle(pc.id, '5.5');
-      if (data && data.html) html = data.html;
+  const prof = currentTimerProfile();
+  const generic =
+    '<p>Права задержанного разъясняются сотрудником; текст статьи откроется по ссылке в карточке статьи или в кодексе.</p>';
+  const loadTarget = async (target, fallback) => {
+    try {
+      if (!target) return fallback;
+      const doc = DOCS.find((d) => d.code === target.code);
+      if (!doc) return fallback;
+      const data = await api.getArticle(doc.id, target.num);
+      return data && data.html ? data.html : fallback;
+    } catch {
+      return fallback;
     }
-    const finalHtml = html || fallback;
+  };
+  try {
+    const r = prof.rightsTarget || { code: 'ПК', num: '5.5' };
+    const m = prof.mirandaTarget || r;
+    const same = r.code === m.code && String(r.num) === String(m.num);
+    const rightsHtml = await loadTarget(r, generic);
+    const mirandaHtml = same ? rightsHtml : await loadTarget(m, rightsHtml);
     const t = $('timerRights');
-    if (t) t.innerHTML = finalHtml;
-    const m = $('mirandaBody');
-    if (m) m.innerHTML = finalHtml;
+    if (t) t.innerHTML = rightsHtml;
+    const mb = $('mirandaBody');
+    if (mb) mb.innerHTML = mirandaHtml;
     rightsLoaded = true;
   } catch {
     const t = $('timerRights');
-    if (t) t.innerHTML = fallback;
-    const m = $('mirandaBody');
-    if (m) m.innerHTML = fallback;
+    if (t) t.innerHTML = generic;
+    const mb = $('mirandaBody');
+    if (mb) mb.innerHTML = generic;
     rightsLoaded = true;
   } finally {
     rightsLoading = false;
@@ -2024,41 +2441,6 @@ function openMiranda() {
 
 /* -------------------------------- чек-листы -------------------------------- */
 
-const CHECKS = {
-  detain: {
-    title: 'Законное задержание',
-    meta: 'ПК, глава 5 · отмечайте шаги по ходу дела',
-    steps: [
-      { t: 'Есть законное основание: застигнут при преступлении или со следами, ≥3 свидетеля с доказательствами, видеозапись, действующий ордер, розыск/ориентировка, существенные факты', num: '5.1' },
-      { t: 'При необходимости применить наручники', num: '5.4' },
-      { t: 'Представиться, предъявить служебное удостоверение или идентификационный знак (жетон, бейдж)', num: '5.4' },
-      { t: 'Разъяснить основание и предполагаемые нарушенные статьи; по ордеру — назвать номер и дату публикации', num: '5.4' },
-      { t: 'Первичный личный обыск; установить личность (маску при необходимости снять принудительно)', num: '5.4' },
-      { t: 'Разъяснить права задержанного — карточка Миранды', num: '5.5', miranda: true },
-      { t: 'Требует адвоката — запрос в рацию и State; ответ обязан прийти за 3 минуты, прибытие — за 5 минут, иначе после решения о виновности можно переходить к наказанию', num: '5.8', subs: ['lawyer'] },
-      { t: 'Уведомить прокурора и руководство по рации департамента — ожидаются в течение 10 минут с момента запроса; кто прибыл, тот и принимает решение о виновности', num: '5.13', subs: ['prosecutor', 'boss'] },
-      { t: 'Доставить в пенитенциарное учреждение или допросную; вторичный обыск при необходимости', num: '5.4' },
-      { t: 'Вести видеозапись: разъяснять адвокату причины и действия, предъявлять запись по требованию', num: '5.11' },
-      { t: 'Срок задержания — не более 1 часа с момента фактического ограничения свободы (таймер — кнопка «Таймер»)', num: '5.2', timer: true },
-      { t: 'Подозрение не подтвердилось, нет доказательств или срок истёк — освободить', num: '5.3' },
-    ],
-  },
-  search: {
-    title: 'Законный обыск',
-    meta: 'ПК, глава 7 · личный, транспорта, жилища',
-    steps: [
-      { t: 'Личный обыск — только при законном задержании, по ордеру прокуратуры или в прямо предусмотренном законом случае', num: '7.1' },
-      { t: 'Обыск транспортного средства — ориентировка, незаконные предметы у водителя при личном обыске, ордер, розыск использующего лица и др.', num: '7.2' },
-      { t: 'Предъявить удостоверение, разъяснить основание, назвать номер ордера; ход обыска и найденное фиксируются на видео', num: '7.3' },
-      { t: 'Жилище и частная собственность — ордер судьи или Генерального прокурора', num: '7.4' },
-      { t: 'Без ордера — только неотложность: до входа зафиксировать факты на видео и объяснить, почему ордер приведёт к утрате цели', num: '7.4' },
-      { t: 'Без ордера — не позднее 1 часа направить рапорт в Генпрокуратуру с записью', num: '7.5' },
-      { t: 'Только легальное оружие/имущество с лицензиями не изымать (изъятие — при помещении в пенитенциарное учреждение)', num: '7.6' },
-      { t: 'Обнаружено нелегальное — изъятию подлежит всё найденное оружие и предметы, включая легальное', num: '7.7' },
-    ],
-  },
-};
-
 function openCheck(kind) {
   const c = CHECKS[kind];
   if (!c) return;
@@ -2073,7 +2455,7 @@ function openCheck(kind) {
         (s, i) => `<div class="check-step">
           <label class="check"><input type="checkbox" data-step="${i}"><span></span></label>
           <div class="check-step-text">${escHtml(s.t)}</div>
-          <button class="ghost small check-link" data-check-num="${escHtml(s.num)}" data-check-miranda="${s.miranda ? '1' : ''}" data-check-timer="${s.timer ? '1' : ''}" type="button" title="Открыть ст. ${escHtml(s.num)} ПК">ст. ${escHtml(s.num)} ↗</button>
+          <button class="ghost small check-link" data-check-num="${escHtml(s.num)}" data-check-code="${escHtml(s.code || 'ПК')}" data-check-miranda="${s.miranda ? '1' : ''}" data-check-timer="${s.timer ? '1' : ''}" type="button" title="Открыть ст. ${escHtml(s.num)} ${escHtml(s.code || 'ПК')}">ст. ${escHtml(s.num)} ↗</button>
           ${s.subs && s.subs.length ? `<div class="check-subs">${s.subs.map((k) => subTimerHtml(k)).join('')}</div>` : ''}
         </div>`
       )
@@ -2112,12 +2494,24 @@ function items() {
 
 function selectRow(i) {
   const rows = browseRows();
-  const el = rows[i];
+  if (!rows.length) return;
+  const idx = Math.max(0, Math.min(rows.length - 1, i));
+  const el = rows[idx];
   listEl.querySelectorAll('.active').forEach((x) => x.classList.remove('active'));
   if (el) {
+    active = idx;
     el.classList.add('active');
     el.scrollIntoView({ block: 'nearest' });
   }
+}
+
+/* Подсветка в списке документов должна совпадать с открытым документом
+   (поиск/карточки не трогаем: там нет .doc-row). */
+function syncBrowseRow(docId) {
+  if (!docId) return;
+  const rows = browseRows();
+  const idx = rows.findIndex((r) => r.dataset.id === String(docId));
+  if (idx >= 0) selectRow(idx);
 }
 
 function setActive(i) {
@@ -2293,10 +2687,23 @@ async function openArticle(id, num) {
   }
   if (article.stars) {
     const rule = article.starRule || {};
+    const banMode = isBanServer();
+    const sprp = isSprpServer();
+    const maxStars = sprp ? Math.max(5, Number(article.stars) || 0) : 5;
+    const label = banMode ? 'Запрет на госслужбу' : sprp ? 'Розыск по СПРП' : 'Розыск';
+    let hint;
+    if (banMode) {
+      hint = `Срок запрета: ${rule.banYears ?? '—'} лет${rule.banDays ? ` (${rule.banDays} дн.)` : ''} (УК 4.13)`;
+    } else if (sprp) {
+      hint = `${SPRP_DECODE}. ${article.stars}★ — приоритет розыска: чем больше звёзд, тем выше приоритет.`;
+    } else {
+      const name = srv().name || 'Nova RP';
+      hint = `${article.stars}★ розыск (${name}): 2★ приоритет розыска; 3★ небольшая/средняя, 4★ тяжкие, 5★ особо тяжкие (ПК 1.5); судимость ограничивает госслужбу (ПК 1.9)`;
+    }
     blocks.push(`<div class="art-row stars">
-      <span class="art-label">Запрет на госслужбу</span>
-      <div class="art-value"><span class="star-line">${escHtml(starsText(article.stars))}</span> ${article.stars} из 5</div>
-      <div class="art-hint">Срок запрета: ${rule.banYears || '—'} лет${rule.banDays ? ` (${rule.banDays} дн.)` : ''}</div>
+      <span class="art-label">${escHtml(label)}</span>
+      <div class="art-value"><span class="star-line">${escHtml(starsText(article.stars, maxStars))}</span> ${article.stars} из ${maxStars}</div>
+      <div class="art-hint">${escHtml(hint)}</div>
     </div>`);
   }
 
@@ -2305,14 +2712,15 @@ async function openArticle(id, num) {
       <span class="code-badge code-${escHtml(badge.cls)}" title="${escHtml(badge.label || badge.text)}">${escHtml(badge.text)}</span>
       <span class="art-num">Статья ${escHtml(article.num)}</span>
       ${article.tag ? `<span class="art-tag">${escHtml(article.tag)}</span>` : ''}
-      ${(['УК', 'ДК', 'АК'].includes(doc.code) || doc.docType === 'rules') ? `<button id="calcArtBtn" class="ghost small${inCalc(doc.id, article.num) ? ' in' : ''}" type="button" title="Отметить статью для калькулятора наказания">${inCalc(doc.id, article.num) ? '✓ В калькуляторе' : '+ Калькулятор'}</button>` : ''}
+      ${(['УК', 'ДК', 'АК', 'УПК'].includes(doc.code) || doc.docType === 'rules') ? `<button id="calcArtBtn" class="ghost small${inCalc(doc.id, article.num) ? ' in' : ''}" type="button" title="Отметить статью для калькулятора наказания">${inCalc(doc.id, article.num) ? '✓ В калькуляторе' : '+ Калькулятор'}</button>` : ''}
     </div>
     ${article.chapter ? `<div class="art-chapter">${escHtml(article.chapter)}</div>` : ''}
     ${blocks.length ? `<div class="art-blocks">${blocks.join('')}</div>` : ''}
   </div>`;
 
-  docBody.innerHTML = head + docMetaCard(doc, article) + (html ? `<div class="art-text markdown">${html}</div>` : '');
+  docBody.innerHTML = head + lawPartsHtml(article) + docMetaCard(doc, article) + (html ? `<div class="art-text markdown">${html}</div>` : '');
   hidePanels();
+  syncBrowseRow(doc.id);
   bindMetaCardLinks();
   decorateNotes(docBody);
   const calcArtBtn = $('calcArtBtn');
@@ -2352,6 +2760,7 @@ async function openDoc(id, article) {
   });
   docBody.innerHTML = docMetaCard(doc) + (doc.articles && doc.articles.length ? lawDocHtml(doc) : doc.html);
   hidePanels();
+  syncBrowseRow(doc.id);
   bindMetaCardLinks();
   decorateNotes(docBody);
   docScroll.scrollTop = 0;
@@ -2609,6 +3018,7 @@ function openSettings() {
   $('settingsBtn')?.setAttribute('aria-expanded', 'true');
   hotkeyInput.value = SETTINGS.hotkey;
   hotkeyError.hidden = true;
+  renderServerPicker();
   pinCheck.checked = SETTINGS.pinOnBlur;
   const auc = $('autoUpdateCheck');
   if (auc) auc.checked = SETTINGS.checkUpdates !== false;
@@ -2690,6 +3100,7 @@ async function downloadAppUpdate() {
 }
 
 function closeSettings() {
+  if (serverMenuOpen) closeServerMenu();
   settingsPop.hidden = true;
   $('settingsBtn')?.setAttribute('aria-expanded', 'false');
 }
@@ -2905,7 +3316,8 @@ $('calcBody')?.addEventListener('click', async (e) => {
       adminState.term = String(r[which]);
       saveAdmin();
       renderCalc();
-      toast(`Срок подставлен: ${r[which]} ${adminState.cmd === 'ban' ? 'дней' : 'мин'} (${which === 'max' ? 'максимум' : 'минимум'} по статьям${r.min !== r.max ? `, диапазон ${r.min}–${r.max}` : ''})`);
+      const unit = adminCmdDef(adminState.cmd).unit || 'мин';
+      toast(`Срок подставлен: ${r[which]} ${unit} (${which === 'max' ? 'максимум' : 'минимум'} по статьям${r.min !== r.max ? `, диапазон ${r.min}–${r.max}` : ''})`);
     } else {
       toast('Не нашёл срок в наказании отмеченных пунктов');
     }
@@ -2974,7 +3386,7 @@ $('checkReset')?.addEventListener('click', resetCheck);
 /* Чек-листы: прогресс и ссылки на статьи ПК. */
 $('checkBody')?.addEventListener('change', (e) => {
   if (!e.target.matches('input[data-step]')) return;
-  const kind = $('checkTitle').textContent.includes('обыск') ? 'search' : 'detain';
+  const kind = currentCheckKind || 'detain';
   updateCheckProgress(CHECKS[kind]);
 });
 $('checkBody')?.addEventListener('click', async (e) => {
@@ -2989,7 +3401,8 @@ $('checkBody')?.addEventListener('click', async (e) => {
     openTimer();
     return;
   }
-  const pc = DOCS.find((d) => d.code === 'ПК');
+  const code = link.dataset.checkCode || 'ПК';
+  const pc = DOCS.find((d) => d.code === code) || DOCS.find((d) => d.code === 'ПК');
   if (pc) openArticle(pc.id, link.dataset.checkNum);
 });
 
@@ -3013,6 +3426,23 @@ $('settingsBtn').addEventListener('click', () => {
   else closeSettings();
 });
 $('closeSettings').addEventListener('click', closeSettings);
+const brandBtn = $('brandBtn');
+function openBrandServerMenu() {
+  if (settingsPop.hidden) openSettings();
+  openServerMenu();
+}
+if (brandBtn) {
+  brandBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    openBrandServerMenu();
+  });
+  brandBtn.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    e.preventDefault();
+    e.stopPropagation();
+    openBrandServerMenu();
+  });
+}
 $('quitBtn').addEventListener('click', () => api.quit());
 $('authorDm').addEventListener('click', () => api.openUrl(`https://discord.com/users/${AUTHOR_ID}`));
 document.querySelectorAll('.donate-btn').forEach((b) => b.addEventListener('click', () => api.openUrl(DONATE_URL)));
@@ -3089,6 +3519,10 @@ $('forumBtn').addEventListener('click', () => {
 
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
+    if (serverMenuOpen) {
+      closeServerMenu(true);
+      return;
+    }
     if (!settingsPop.hidden) {
       closeSettings();
       return;
@@ -3164,6 +3598,9 @@ api.onSettings((s) => {
   pinCheck.checked = s.pinOnBlur;
   const auc = $('autoUpdateCheck');
   if (auc) auc.checked = s.checkUpdates !== false;
+  if (s.server && s.server !== SERVER) {
+    reloadServerState(s.server).catch(() => toast('Не удалось загрузить базу сервера'));
+  }
 });
 
 if (api.onAppUpdateAvailable) {
@@ -3176,13 +3613,220 @@ if (api.onAppUpdateProgress) {
   api.onAppUpdateProgress((pct) => setAppUpdateStatus(`Скачиваю обновление… ${pct}%`));
 }
 
+/* ---------------------------- сервер / проект ---------------------------- */
+
+let serverMenuOpen = false;
+
+function closeServerMenu(focusBtn) {
+  serverMenuOpen = false;
+  const menu = $('serverMenu');
+  if (menu) menu.hidden = true;
+  settingsPop.classList.remove('is-dd-open');
+  const btn = $('serverSelectBtn');
+  if (btn) {
+    btn.setAttribute('aria-expanded', 'false');
+    if (focusBtn) btn.focus();
+  }
+}
+
+function openServerMenu() {
+  const btn = $('serverSelectBtn');
+  const menu = $('serverMenu');
+  if (!btn || !menu) return;
+  menu.hidden = false;
+  settingsPop.classList.add('is-dd-open');
+  btn.setAttribute('aria-expanded', 'true');
+  serverMenuOpen = true;
+  const activeOpt = menu.querySelector('.server-option.active') || menu.querySelector('.server-option');
+  if (activeOpt) activeOpt.focus({ preventScroll: true });
+}
+
+function renderServerPicker() {
+  const box = $('serverCards');
+  if (!box) return;
+  serverMenuOpen = false;
+  settingsPop.classList.remove('is-dd-open');
+  const cur = srv();
+  const curId = serverId();
+  const options = SERVERS.map((s, idx) => {
+    const active = s.id === curId;
+    const sep = idx > 0 && SERVERS[idx - 1].project !== s.project
+      ? `<div class="server-sep" role="separator" aria-hidden="true"></div>`
+      : '';
+    return `${sep}<button type="button" class="server-option${active ? ' active' : ''}" role="option" aria-selected="${active ? 'true' : 'false'}" data-server-id="${escHtml(s.id)}" title="${escHtml(s.label)}">
+      <img class="server-option-ico" src="${escHtml(iconUrl(s))}" alt="">
+      <span class="server-option-label">${escHtml(s.label)}</span>
+      <svg class="server-option-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
+    </button>`;
+  }).join('');
+  box.innerHTML = `<div class="server-dd" id="serverDd">
+    <button type="button" id="serverSelectBtn" class="server-select" aria-haspopup="listbox" aria-expanded="false" aria-controls="serverMenu" aria-label="Выбор сервера" title="Выбрать сервер / проект">
+      <img class="server-select-ico" src="${escHtml(iconUrl(cur))}" alt="">
+      <span class="server-select-label">${escHtml(cur.label)}</span>
+      <svg class="server-select-chev" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+    </button>
+    <div id="serverMenu" class="server-menu" role="listbox" aria-label="Серверы" hidden>${options}</div>
+  </div>`;
+}
+
+function resetServerTools() {
+  if (timerTickId) {
+    clearInterval(timerTickId);
+    timerTickId = null;
+  }
+  if (subTickId) {
+    clearInterval(subTickId);
+    subTickId = null;
+  }
+  timerRunning = false;
+  timerStartTs = 0;
+  timerAccum = 0;
+  timerFired = new Set();
+  timerBuilt = false;
+  rightsLoaded = false;
+  rightsLoading = false;
+  for (const k of Object.keys(subs)) subs[k] = newSub();
+  currentCheckKind = 'detain';
+  if ($('timerRights')) $('timerRights').innerHTML = '';
+  if ($('mirandaBody')) $('mirandaBody').innerHTML = '';
+  if ($('timerBody')) $('timerBody').innerHTML = '';
+  calcTab = 'punish';
+  try {
+    localStorage.setItem('nova.calculator.tab.v1', 'punish');
+  } catch {}
+}
+
+async function reloadServerState(fallbackId) {
+  const state = await api.getState();
+  SERVER = state.server || fallbackId || SERVER;
+  SERVERS = state.servers || SERVERS;
+  DOCS = state.docs || [];
+  INFO = state.info || { count: DOCS.length, updated: '' };
+  SETTINGS = state.settings || SETTINGS;
+  results = [];
+  query = '';
+  qInput.value = '';
+  const clr = $('clearBtn');
+  if (clr) clr.hidden = true;
+  active = 0;
+  searchSeq++;
+  searchHighlight = null;
+  typeFilter = 'all';
+  statusFilter = 'all';
+  if ($('typeFilter')) $('typeFilter').value = 'all';
+  if ($('statusFilter')) $('statusFilter').value = 'all';
+  clearTimeout(debounce);
+  debounce = null;
+  commits = [];
+  histActive = -1;
+  histSelected = null;
+  historyLoaded = false;
+  commitCache.clear();
+  currentDoc = null;
+  resetServerTools();
+  loadCalcState();
+  applyTimerProfile();
+  setHotkeyLabels();
+  updateCalcBadge();
+  renderServerPicker();
+  setStatus();
+  mode = 'laws';
+  setTab('laws');
+  qInput.focus();
+}
+
+async function switchServer(id) {
+  if (!id || id === serverId()) return false;
+  let res;
+  try {
+    res = await api.setSettings({ server: id });
+  } catch (err) {
+    toast('Не удалось переключить сервер: ' + cleanMessage(String((err && err.message) || err)));
+    return false;
+  }
+  if (!res || res.serverError) {
+    toast('Не удалось переключить сервер: ' + cleanMessage(String((res && res.serverError) || 'ошибка загрузки базы')));
+    return false;
+  }
+  if (res.settings) SETTINGS = res.settings;
+  await reloadServerState(id);
+  toast('Сервер: ' + srv().label);
+  return true;
+}
+
+settingsPop.addEventListener('click', async (e) => {
+  const trigger = e.target.closest('#serverSelectBtn');
+  if (trigger) {
+    if (serverMenuOpen) closeServerMenu(true);
+    else openServerMenu();
+    return;
+  }
+  const opt = e.target.closest('.server-option');
+  if (!opt) return;
+  const id = opt.dataset.serverId;
+  if (!id) return;
+  if (id === serverId()) {
+    closeServerMenu(true);
+    return;
+  }
+  closeServerMenu();
+  const selBtn = $('serverSelectBtn');
+  if (selBtn) selBtn.disabled = true;
+  const ok = await switchServer(id);
+  if (ok) closeSettings();
+  else renderServerPicker();
+});
+
+settingsPop.addEventListener('keydown', (e) => {
+  if (!serverMenuOpen) return;
+  const menu = $('serverMenu');
+  if (!menu) return;
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    e.stopPropagation();
+    closeServerMenu(true);
+    return;
+  }
+  if (e.key === 'Tab') {
+    closeServerMenu();
+    return;
+  }
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Home' || e.key === 'End') {
+    e.preventDefault();
+    const opts = [...menu.querySelectorAll('.server-option')];
+    if (!opts.length) return;
+    let idx = opts.indexOf(document.activeElement);
+    if (e.key === 'Home') idx = 0;
+    else if (e.key === 'End') idx = opts.length - 1;
+    else if (e.key === 'ArrowDown') idx = idx < 0 ? 0 : (idx + 1) % opts.length;
+    else idx = idx <= 0 ? opts.length - 1 : idx - 1;
+    opts[idx].focus({ preventScroll: true });
+  }
+});
+
+settingsPop.addEventListener('scroll', () => {
+  if (serverMenuOpen) closeServerMenu();
+});
+window.addEventListener('resize', () => {
+  if (serverMenuOpen) closeServerMenu();
+});
+document.addEventListener('click', (e) => {
+  if (!serverMenuOpen) return;
+  if (e.target.closest && e.target.closest('#serverDd')) return;
+  closeServerMenu();
+});
+
 /* ---------------------------------- init --------------------------------- */
 
 async function init() {
   const state = await api.getState();
+  SERVER = state.server || 'nova-sa';
+  SERVERS = state.servers || [];
   DOCS = state.docs || [];
   INFO = state.info || { count: DOCS.length, updated: '' };
   SETTINGS = state.settings || SETTINGS;
+  loadCalcState();
+  applyTimerProfile();
   setHotkeyLabels();
   applyAppearance();
   pinBtn.classList.toggle('active', SETTINGS.pinOnBlur); setPinPressed(SETTINGS.pinOnBlur);
@@ -3192,7 +3836,12 @@ async function init() {
   setStatus();
   loadAuthor();
   updateCalcBadge();
+  renderServerPicker();
   applyTabUi();
+  if (mode === 'wiki' && !srv().wiki) {
+    mode = 'laws';
+    applyTabUi();
+  }
   renderWelcomeChips();
   renderBrowse();
   qInput.focus();

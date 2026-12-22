@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self'; connect-src https://japi.rest https://api.github.com https://raw.githubusercontent.com https://github.com; frame-src https://wiki.nova-rp.com">
-<title>Nova Law Helper</title>
+<title>Law Helper</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -11,14 +11,15 @@
   <div class="bg-glow"></div>
 
   <header class="top">
-    <div class="brand">
-      <div class="logo">
+    <div class="brand" id="brandBtn" role="button" tabindex="0" title="Сменить сервер / источник" aria-label="Сменить сервер или проект">
+      <div class="logo" id="brandLogo">
         <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
           <path d="M12 3v18M4 21h16M6 7h12M6 7l-3 6a3 3 0 0 0 6 0L6 7zm12 0-3 6a3 3 0 0 0 6 0l-3-6z"/>
         </svg>
       </div>
       <div class="brand-text">
-        <b>Nova Law</b>
+        <b>Law Helper</b>
+        <div id="brandServer" class="brand-srv"></div>
       </div>
     </div>
 
@@ -99,7 +100,7 @@
             <path d="M12 3v18M4 21h16M6 7h12M6 7l-3 6a3 3 0 0 0 6 0L6 7zm12 0-3 6a3 3 0 0 0 6 0l-3-6z"/>
           </svg>
         </div>
-        <h2 id="welcomeTitle">Поиск по законам San Andreas</h2>
+        <h2 id="welcomeTitle">Поиск по законам Horizon</h2>
         <div class="chips" id="exampleChips"></div>
       </div>
 
@@ -133,7 +134,7 @@
         <div class="doc-head">
           <div class="doc-head-text">
             <h1 id="calcTitle">Калькулятор наказания</h1>
-            <div class="doc-meta">Два калькулятора: «IC · Наказание» — срок и штрафы по УК/ДК/АК, строка для протокола (только во вкладке «Законы»); «OOC · Админка» — команды /jail, /mute, /ban, /warn по пунктам правил (только во вкладке «Правила»)</div>
+            <div class="doc-meta" id="calcMeta">IC — срок, штрафы и строка для протокола по УК/ДК/АК/УПК (вкладка «Законы»); OOC — команды админки по пунктам правил (вкладка «Правила»)</div>
           </div>
           <div class="doc-actions">
             <button id="calcReset" class="ghost danger" title="Сбросить калькулятор: статьи, смягчающие и рецидив">Сброс</button>
@@ -144,8 +145,8 @@
           </div>
         </div>
         <div class="calc-tabs" role="tablist" aria-label="Тип калькулятора">
-          <button id="calcTabPunish" class="calc-tab" type="button" aria-pressed="true" title="IC: срок, штрафы и строка для протокола по статьям УК, ДК и АК (только во вкладке «Законы»)">IC</button>
-          <button id="calcTabAdmin" class="calc-tab" type="button" aria-pressed="false" title="OOC: команды /jail, /mute, /ban, /warn по пунктам правил (только во вкладке «Правила»)">OOC</button>
+          <button id="calcTabPunish" class="calc-tab" type="button" aria-pressed="true" title="IC: срок, штрафы и строка для протокола по статьям УК, ДК, АК и УПК (только во вкладке «Законы»)">IC</button>
+          <button id="calcTabAdmin" class="calc-tab" type="button" aria-pressed="false" title="OOC: команды админки по пунктам правил (только во вкладке «Правила»)">OOC</button>
         </div>
         <div class="doc-scroll" id="calcScroll"><article id="calcBody" class="tool-body"></article></div>
       </div>
@@ -154,12 +155,12 @@
         <div class="doc-head">
           <div class="doc-head-text">
             <h1 id="timerTitle">Таймер задержания</h1>
-            <div class="doc-meta">Процессуальные сроки ПК: адвокат — 3/5 мин, прокурор и начальство — по 10 мин отдельными подтаймерами, задержание — 1 час</div>
+            <div class="doc-meta" id="timerMeta">Процессуальные сроки и подтаймеры вызовов под выбранный сервер</div>
           </div>
           <div class="doc-actions">
             <button id="timerCheckDetain" class="ghost" title="Чек-лист законного задержания по шагам" aria-label="Чек-лист законного задержания">Чек-лист задержания</button>
             <button id="timerCheckSearch" class="ghost" title="Чек-лист законного обыска по шагам" aria-label="Чек-лист законного обыска">Чек-лист обыска</button>
-            <button id="timerMiranda" class="ghost" title="Карточка прав задержанного (ПК 5.5)">Права Миранды</button>
+            <button id="timerMiranda" class="ghost" title="Карточка прав задержанного">Права Миранды</button>
             <button id="timerBack" class="ghost icon" title="Назад (Esc)" aria-label="Назад из таймера">
               <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
             </button>
@@ -188,7 +189,7 @@
         <div class="doc-head">
           <div class="doc-head-text">
             <h1 id="mirandaTitle">Права задержанного</h1>
-            <div class="doc-meta">ПК, статья 5.5 — карточка Миранды одним кликом</div>
+            <div class="doc-meta" id="mirandaMeta">Карточка прав задержанного</div>
           </div>
           <div class="doc-actions">
             <button id="mirandaCopy" class="ghost" title="Скопировать текст прав">Копировать</button>
@@ -244,6 +245,10 @@
 
   <div id="settingsPop" class="pop" hidden>
     <div class="pop-title">Настройки</div>
+    <div class="pop-section">
+      <div class="pop-label">Сервер / проект</div>
+      <div id="serverCards" class="server-cards" role="group" aria-label="Выбор сервера"></div>
+    </div>
     <label class="field">
       <span>Горячая клавиша</span>
       <input id="hotkeyInput" type="text" readonly value="Alt+Q" spellcheck="false">
@@ -294,7 +299,7 @@
     <div class="version-line" id="versionLine"></div>
     <div class="pop-note">Оверлей работает поверх игры в режиме «оконный без рамки».</div>
     <div class="author-card">
-      <img id="authorAvatar" class="author-avatar" src="assets/author.png" alt="Автор">
+      <img id="authorAvatar" class="author-avatar" src="../assets/author.png" alt="Автор">
       <div class="author-info">
         <span class="author-label">Автор программы</span>
         <b id="authorName">Slayez</b>

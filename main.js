@@ -4,6 +4,7 @@ const fs = require('fs');
 const law = require('./lib/law-parser');
 const lawsUpdate = require('./lib/laws-update');
 const appUpdate = require('./lib/app-update');
+const { getServer, normalizeServerId, publicServers, SERVER_ORDER } = require('./lib/servers');
 const { spawn } = require('child_process');
 
 const WIN_W = 1180;
@@ -12,7 +13,7 @@ const MIN_W = 900;
 const MIN_H = 520;
 const FALLBACK_HOTKEYS = ['Alt+Q', 'Ctrl+Shift+Space', 'Ctrl+Alt+H'];
 
-const DEFAULTS = { hotkey: 'Alt+Q', pinOnBlur: false, firstRun: true, opacity: 0.96, theme: 'nova', checkUpdates: true };
+const DEFAULTS = { hotkey: 'Alt+Q', pinOnBlur: false, firstRun: true, opacity: 0.96, theme: 'nova', checkUpdates: true, server: 'nova-sa' };
 let appUpdateCache = null;
 let settings = { ...DEFAULTS };
 let win = null;
@@ -49,8 +50,17 @@ const DATA_DIR = path.join(__dirname, 'data');
 let dataVersion = '';
 let dataSource = 'bundled';
 
-function cacheBundlePath() {
-  return path.join(app.getPath('userData'), 'laws', 'bundle.json');
+function activeServer() {
+  return normalizeServerId(settings.server);
+}
+
+function cacheBundlePath(server = activeServer()) {
+  return path.join(app.getPath('userData'), 'laws', server, 'bundle.json');
+}
+
+function bundledBundlePath(server = activeServer()) {
+  const s = getServer(server);
+  return path.join(__dirname, s.dataDir, 'bundle.json');
 }
 
 function readJson(file) {
@@ -61,23 +71,30 @@ function normalize(s) {
   return s.toLowerCase().replace(/ё/g, 'е').replace(/\u00a0/g, ' ').replace(/\u200b/g, '');
 }
 
-function loadBundleFromDisk() {
+function loadBundleFromDisk(server = activeServer()) {
   let bundled = null;
   let cached = null;
-  try { bundled = readJson(path.join(DATA_DIR, 'bundle.json')); } catch {}
-  try { cached = readJson(cacheBundlePath()); } catch {}
+  try { bundled = readJson(bundledBundlePath(server)); } catch {}
+  try { cached = readJson(cacheBundlePath(server)); } catch {}
   const bt = bundled ? Date.parse(bundled.generatedAt) : 0;
   const ct = cached ? Date.parse(cached.generatedAt) : 0;
   if (cached && ct >= bt) return { bundle: cached, source: 'github' };
   if (bundled) return { bundle: bundled, source: 'bundled' };
   if (cached) return { bundle: cached, source: 'github' };
-  throw new Error('Не найдена база законов (bundle.json)');
+  throw new Error(`Не найдена база законов (${getServer(server).label})`);
 }
 
-function buildDoc(m) {
+function buildDoc(m, server = activeServer()) {
+  const id = getServer(server).id;
   const isRules = m.kind === 'rules';
-  const body = law.sanitizeMd(stripHeader(m.markdown || '', m.posts), isRules);
-  const parsed = law.parseDocument(body, m);
+  let rawMd = m.markdown || '';
+  /* RMRP: актуальный текст закона в 1-м посте, остальные — только уведомления об изменениях. */
+  if (id === 'rmrp' && Number(m.posts) > 1) {
+    const cut = rawMd.search(/\n##\s+Пост\s+\d+/);
+    if (cut > 0) rawMd = rawMd.slice(0, cut);
+  }
+  const body = law.sanitizeMd(stripHeader(rawMd, m.posts), isRules);
+  const parsed = law.parseDocument(body, { ...m, server: id });
   const code = isRules
     ? { code: law.rulesCode(m.title, m.id), label: m.section || 'Правила проекта', order: 30 }
     : law.codeFor(m.title);
@@ -220,21 +237,21 @@ function fuzzyCorrect(token) {
   return best ? best.w : null;
 }
 
-function applyBundle(bundle, source) {
+function applyBundle(bundle, source, server = activeServer()) {
   lawsUpdate.validateBundle(bundle);
-  docs = bundle.docs.map(buildDoc);
+  docs = bundle.docs.map((m) => buildDoc(m, server));
   dataVersion = bundle.generatedAt;
   dataSource = source;
   buildFuzzyIndex();
 }
 
-function loadDocs() {
-  const { bundle, source } = loadBundleFromDisk();
-  applyBundle(bundle, source);
+function loadDocs(server = activeServer()) {
+  const { bundle, source } = loadBundleFromDisk(server);
+  applyBundle(bundle, source, server);
 }
 
-function saveCachedBundle(bundle) {
-  const file = cacheBundlePath();
+function saveCachedBundle(bundle, server = activeServer()) {
+  const file = cacheBundlePath(server);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = file + '.tmp';
   fs.writeFileSync(tmp, JSON.stringify(bundle), 'utf8');
@@ -389,6 +406,9 @@ function articleResult(doc, art, score, q, artQ) {
     punishments: art.punishments && art.punishments.length ? art.punishments : art.punishment ? [art.punishment] : [],
     fine: art.fine,
     term: art.term,
+    sentence: art.sentence,
+    starRule: art.starRule,
+    parts: (art.parts || []).map(partPayload),
     snippet: articleSnippet(art, q, artQ),
     score,
   };
@@ -772,7 +792,7 @@ function createWindow() {
     roundedCorners: false,
     hasShadow: false,
     thickFrame: false,
-    title: 'Nova Law Helper',
+    title: 'Law Helper',
     icon: path.join(__dirname, 'assets', 'icon.png'),
     backgroundColor: '#00000000',
     webPreferences: {
@@ -945,7 +965,7 @@ function iconPath() {
 
 function updateTray() {
   if (!tray) return;
-  tray.setToolTip('Nova Law Helper — ' + settings.hotkey);
+  tray.setToolTip('Law Helper — ' + settings.hotkey);
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: 'Открыть (' + settings.hotkey + ')', click: showWindow },
@@ -983,12 +1003,14 @@ function publicSettings() {
     opacity: settings.opacity,
     theme: settings.theme,
     checkUpdates: settings.checkUpdates !== false,
+    server: activeServer(),
   };
 }
 
 function docsInfo() {
   const dates = docs.map((d) => d.date).filter(Boolean).sort();
   const counts = countsInfo();
+  const srv = getServer(activeServer());
   return {
     count: docs.length,
     counts,
@@ -997,13 +1019,54 @@ function docsInfo() {
     updated: dataVersion ? String(dataVersion).slice(0, 10) : dates.length ? dates[dates.length - 1].slice(0, 10) : '',
     version: dataVersion,
     source: dataSource,
+    server: srv.id,
+    serverLabel: srv.label,
+    serverIcon: srv.icon,
   };
+}
+
+function partPayload(p) {
+  return {
+    label: p.label || '',
+    stars: p.stars || 0,
+    punishment: p.punishment || '',
+    punishments: p.punishment ? law.splitPunishments(p.punishment) : [],
+    fine: p.fine || '',
+    term: p.term || null,
+    sentence: p.sentence || null,
+    text: p.text || '',
+    punitive: Boolean(p.punitive),
+  };
+}
+
+function articlePayload(a, withHtml) {
+  const out = {
+    num: a.num,
+    title: a.title,
+    displayTitle: law.cleanText(a.lead || a.title || ''),
+    chapter: a.chapter,
+    tag: a.tag,
+    stars: a.stars,
+    starKind: a.starKind || '',
+    banDays: a.banDays,
+    punishment: a.punishment,
+    punishments: a.punishments && a.punishments.length ? a.punishments : a.punishment ? [a.punishment] : [],
+    fine: a.fine,
+    term: a.term,
+    sentence: a.sentence || null,
+    starRule: a.starRule,
+    parts: (a.parts || []).map(partPayload),
+  };
+  if (withHtml) out.html = marked.parse(a.bodyMd || a.content || '', { gfm: true, breaks: false });
+  return out;
 }
 
 /* --------------------------------- ipc ----------------------------------- */
 
 function setupIpc() {
   ipcMain.handle('state:get', () => ({
+    server: activeServer(),
+    servers: publicServers(),
     docs: docs.map((d) => ({
       id: d.id,
       kind: d.kind,
@@ -1039,21 +1102,7 @@ function setupIpc() {
     const d = docs.find((x) => x.id === String(id));
     if (!d) return null;
     const html = marked.parse(d.body, { gfm: true, breaks: false });
-    const articles = d.articles.map((a) => ({
-      num: a.num,
-      title: a.title,
-      displayTitle: law.cleanText(a.lead || a.title || ''),
-      chapter: a.chapter,
-      tag: a.tag,
-      stars: a.stars,
-      banDays: a.banDays,
-      punishment: a.punishment,
-      punishments: a.punishments && a.punishments.length ? a.punishments : a.punishment ? [a.punishment] : [],
-      fine: a.fine,
-      term: a.term,
-      starRule: a.starRule,
-      html: marked.parse(a.bodyMd || a.content || '', { gfm: true, breaks: false }),
-    }));
+    const articles = d.articles.map((a) => articlePayload(a, true));
     const introHtml = d.intro ? marked.parse(d.intro, { gfm: true, breaks: false }) : '';
     return {
       id: d.id,
@@ -1106,33 +1155,22 @@ function setupIpc() {
         articlesCount: d.articles.length,
       },
       markdown: a.bodyMd || a.content || '',
-      article: {
-        num: a.num,
-        title: a.title,
-        chapter: a.chapter,
-        tag: a.tag,
-        stars: a.stars,
-        banDays: a.banDays,
-        punishment: a.punishment,
-        punishments: a.punishments && a.punishments.length ? a.punishments : a.punishment ? [a.punishment] : [],
-        fine: a.fine,
-        term: a.term,
-        starRule: a.starRule,
-      },
+      article: articlePayload(a, false),
       html,
     };
   });
 
   ipcMain.handle('laws:update', async () => {
     try {
-      const remote = await lawsUpdate.fetchRemoteBundle();
+      const server = activeServer();
+      const remote = await lawsUpdate.fetchRemoteBundle(server);
       const remoteTime = Date.parse(remote.generatedAt);
       const localTime = Date.parse(dataVersion || 0);
       if (remoteTime <= localTime) {
         return { ok: true, upToDate: true, info: docsInfo() };
       }
-      saveCachedBundle(remote);
-      applyBundle(remote, 'github');
+      saveCachedBundle(remote, server);
+      applyBundle(remote, 'github', server);
       return { ok: true, updated: true, info: docsInfo() };
     } catch (e) {
       return { ok: false, error: String((e && e.message) || e), info: docsInfo() };
@@ -1141,7 +1179,7 @@ function setupIpc() {
 
   ipcMain.handle('laws:history', async (_e, limit) => {
     try {
-      const commits = await lawsUpdate.fetchHistory(limit);
+      const commits = await lawsUpdate.fetchHistory(limit, activeServer());
       return { ok: true, commits };
     } catch (e) {
       const status = e && e.status;
@@ -1156,7 +1194,7 @@ function setupIpc() {
     try {
       const commit = await lawsUpdate.fetchCommit(sha);
       try {
-        commit.lawChanges = await lawsUpdate.fetchLawChanges(commit);
+        commit.lawChanges = await lawsUpdate.fetchLawChanges(commit, activeServer());
       } catch (e) {
         commit.lawChanges = [];
         commit.changesError = String((e && e.message) || e);
@@ -1196,9 +1234,22 @@ function setupIpc() {
       settings.theme = patch.theme;
     }
     if (typeof patch.checkUpdates === 'boolean') settings.checkUpdates = patch.checkUpdates;
+    let reloaded = false;
+    if (typeof patch.server === 'string' && SERVER_ORDER.includes(patch.server) && patch.server !== activeServer()) {
+      const prev = settings.server;
+      settings.server = patch.server;
+      try {
+        loadDocs(patch.server);
+        reloaded = true;
+      } catch (e) {
+        settings.server = prev;
+        try { loadDocs(prev); } catch {}
+        return { settings: publicSettings(), hotkeyError, serverError: String((e && e.message) || e) };
+      }
+    }
     saveSettings();
     updateTray();
-    return { settings: publicSettings(), hotkeyError };
+    return { settings: publicSettings(), hotkeyError, info: reloaded ? docsInfo() : undefined, reloaded };
   });
 
   ipcMain.handle('app:quit', () => {
@@ -1231,7 +1282,7 @@ function setupIpc() {
       }
       if (!info.updateAvailable) return { ok: false, error: 'Доступной новой версии нет.' };
       if (!info.asset || !info.asset.url) return { ok: false, error: 'В релизе нет exe-файла для обновления.' };
-      const dest = path.join(app.getPath('temp'), info.asset.name || `NovaLawHelper-${info.version}.exe`);
+      const dest = path.join(app.getPath('temp'), info.asset.name || `LawHelper-${info.version}.exe`);
       await appUpdate.downloadAsset(info.asset.url, dest, (frac) => {
         if (win && !win.isDestroyed()) win.webContents.send('app:update-progress', Math.round(frac * 100));
       });
@@ -1278,12 +1329,13 @@ async function autoCheckAppUpdate() {
 
 async function maybeAutoUpdateLaws() {
   try {
-    const remote = await lawsUpdate.fetchRemoteBundle();
+    const server = activeServer();
+    const remote = await lawsUpdate.fetchRemoteBundle(server);
     const remoteTime = Date.parse(remote.generatedAt);
     const localTime = Date.parse(dataVersion || 0);
     if (!(remoteTime > localTime)) return;
-    saveCachedBundle(remote);
-    applyBundle(remote, 'github');
+    saveCachedBundle(remote, server);
+    applyBundle(remote, 'github', server);
     if (win && !win.isDestroyed()) win.webContents.send('laws:auto-updated', docsInfo());
   } catch (e) {
     console.warn('[laws] auto-update failed:', e && e.message);
