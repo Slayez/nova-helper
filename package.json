@@ -1,7 +1,7 @@
 {
   "name": "law-helper",
   "productName": "Law Helper",
-  "version": "1.7.1",
+  "version": "1.7.2",
   "description": "Оверлей-помощник по законам и правилам серверов Nova RP (Horizon, Mirage, New Era) и RMRP — локальный поиск и калькуляторы",
   "main": "main.js",
   "author": "Law Helper",
