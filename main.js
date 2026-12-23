@@ -1286,18 +1286,31 @@ function setupIpc() {
       await appUpdate.downloadAsset(info.asset.url, dest, (frac) => {
         if (win && !win.isDestroyed()) win.webContents.send('app:update-progress', Math.round(frac * 100));
       });
-      const target = process.execPath;
+      // Portable: process.execPath — распакованная копия в %TEMP%, а запущенный
+      // пользователем файл лежит в PORTABLE_EXECUTABLE_FILE. Менять надо его,
+      // иначе при следующем запуске снова откроется старая версия.
+      const target = process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
+      const sameFile = path.resolve(target).toLowerCase() === path.resolve(dest).toLowerCase();
       const scriptPath = path.join(app.getPath('userData'), 'apply-app-update.cmd');
       const q = (p) => `"${String(p).replace(/"/g, '')}"`;
-      fs.writeFileSync(scriptPath, [
-        '@echo off',
-        'timeout /t 2 /nobreak >nul',
-        `copy /y ${q(dest)} ${q(target)} >nul`,
-        `if exist ${q(dest)} del ${q(dest)}`,
-        `start "" ${q(target)}`,
-        'del "%~f0"',
-        '',
-      ].join('\r\n'));
+      const scriptLines = ['@echo off', 'timeout /t 2 /nobreak >nul'];
+      if (!sameFile) {
+        scriptLines.push(
+          'set /a n=0',
+          ':retry',
+          `copy /y ${q(dest)} ${q(target)} >nul 2>&1`,
+          'if not errorlevel 1 goto copied',
+          'set /a n+=1',
+          'if %n% GEQ 15 goto failed',
+          'timeout /t 1 /nobreak >nul',
+          'goto retry',
+          ':copied',
+          `if exist ${q(dest)} del ${q(dest)}`,
+          ':failed',
+        );
+      }
+      scriptLines.push(`start "" ${q(target)}`, 'del "%~f0"', '');
+      fs.writeFileSync(scriptPath, scriptLines.join('\r\n'));
       spawn('cmd.exe', ['/c', scriptPath], { detached: true, stdio: 'ignore' }).unref();
       quitting = true;
       setTimeout(() => app.quit(), 400);
