@@ -1340,18 +1340,44 @@ async function autoCheckAppUpdate() {
 
 /* ------------------------- lawbase auto-update --------------------------- */
 
-async function maybeAutoUpdateLaws() {
-  try {
-    const server = activeServer();
-    const remote = await lawsUpdate.fetchRemoteBundle(server);
-    const remoteTime = Date.parse(remote.generatedAt);
-    const localTime = Date.parse(dataVersion || 0);
-    if (!(remoteTime > localTime)) return;
-    saveCachedBundle(remote, server);
+const LAWS_AUTO_CHECK_MS = 30 * 60 * 1000;
+let lawsAutoUpdateRunning = false;
+
+function localBundleTime(server = activeServer()) {
+  let best = 0;
+  for (const file of [bundledBundlePath(server), cacheBundlePath(server)]) {
+    try {
+      const t = Date.parse(readJson(file).generatedAt || '');
+      if (Number.isFinite(t) && t > best) best = t;
+    } catch {}
+  }
+  return best;
+}
+
+async function fetchAndApplyFreshBundle(server) {
+  const remote = await lawsUpdate.fetchRemoteBundle(server);
+  const remoteTime = Date.parse(remote.generatedAt);
+  if (!(remoteTime > localBundleTime(server))) return false;
+  saveCachedBundle(remote, server);
+  if (server === activeServer()) {
     applyBundle(remote, 'github', server);
     if (win && !win.isDestroyed()) win.webContents.send('laws:auto-updated', docsInfo());
-  } catch (e) {
-    console.warn('[laws] auto-update failed:', e && e.message);
+  }
+  return true;
+}
+
+async function maybeAutoUpdateLaws() {
+  if (lawsAutoUpdateRunning) return;
+  lawsAutoUpdateRunning = true;
+  try {
+    const results = await Promise.allSettled(SERVER_ORDER.map((server) => fetchAndApplyFreshBundle(server)));
+    results.forEach((r, i) => {
+      if (r.status === 'rejected') {
+        console.warn(`[laws] auto-update failed (${SERVER_ORDER[i]}):`, (r.reason && r.reason.message) || r.reason);
+      }
+    });
+  } finally {
+    lawsAutoUpdateRunning = false;
   }
 }
 
@@ -1366,6 +1392,7 @@ async function init() {
   createWindow();
   createTray();
   setTimeout(maybeAutoUpdateLaws, 2500);
+  setInterval(maybeAutoUpdateLaws, LAWS_AUTO_CHECK_MS);
   if (settings.checkUpdates !== false) {
     setTimeout(autoCheckAppUpdate, 4000);
   }
