@@ -128,8 +128,9 @@ function buildDoc(m, server = activeServer()) {
     chars: m.chars,
     body,
     intro: parsed.intro,
+    notes: parsed.notes || '',
     normTitle: normalize(m.title),
-    normBody: normalize(body),
+    normBody: normalize(`${body}\n${parsed.notes || ''}`),
     articles,
     articlesByStart: byStart,
   };
@@ -1104,6 +1105,7 @@ function setupIpc() {
     const html = marked.parse(d.body, { gfm: true, breaks: false });
     const articles = d.articles.map((a) => articlePayload(a, true));
     const introHtml = d.intro ? marked.parse(d.intro, { gfm: true, breaks: false }) : '';
+    const notesHtml = d.notes ? marked.parse(d.notes, { gfm: true, breaks: false }) : '';
     return {
       id: d.id,
       kind: d.kind,
@@ -1124,6 +1126,7 @@ function setupIpc() {
       markdown: d.body,
       html,
       introHtml,
+      notesHtml,
       articles,
     };
   });
@@ -1135,6 +1138,7 @@ function setupIpc() {
     if (!a) return null;
     const html = marked.parse(a.bodyMd || a.content || '', { gfm: true, breaks: false });
     return {
+      notesHtml: d.notes ? marked.parse(d.notes, { gfm: true, breaks: false }) : '',
       doc: {
         id: d.id,
         kind: d.kind,

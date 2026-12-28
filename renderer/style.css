@@ -1924,3 +1924,40 @@ mark.find-current {
 .code-упк { color: #d9e8ff; background: rgba(86, 160, 255, 0.15); border-color: rgba(86, 160, 255, 0.34); }
 .pen-chip.wanted { color: #b9e2ff; background: rgba(86, 160, 255, 0.09); border-color: rgba(86, 160, 255, 0.26); letter-spacing: 0.2px; }
 
+.srv-memo {
+  margin: 8px 0 10px;
+  padding: 9px 11px;
+  border: 1px solid rgba(139, 108, 255, 0.32);
+  border-radius: 10px;
+  background: rgba(139, 108, 255, 0.075);
+}
+.srv-memo-title {
+  margin-bottom: 5px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+.srv-memo-grid { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 11px; line-height: 1.5; color: #cfd4e4; }
+.srv-memo-grid b { color: #f0edff; }
+.law-notes {
+  margin: 10px 0 14px;
+  padding: 11px 13px;
+  border: 1px solid rgba(255, 196, 86, 0.35);
+  border-left: 3px solid #ffc456;
+  border-radius: 10px;
+  background: rgba(255, 196, 86, 0.07);
+}
+.law-notes-title {
+  margin-bottom: 6px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  color: #ffd37a;
+}
+.law-notes-body { font-size: 12px; line-height: 1.55; color: #ebe6d8; }
+.law-notes-body ul { margin: 0; padding-left: 18px; }
+.law-notes-body p { margin: 0 0 4px; }
+

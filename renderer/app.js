@@ -985,12 +985,57 @@ function clipLine(s, max = 58) {
   return t.length > max ? t.slice(0, max).replace(/\s+\S*$/, '') + '…' : t;
 }
 
+/* Horizon: 10 минут реального срока = 1 звезда розыска, максимум 5 звёзд. */
+function wantedFromMinutes(min) {
+  const n = Number(min) || 0;
+  if (n <= 0) return 0;
+  return Math.min(5, Math.max(1, Math.ceil(n / 10)));
+}
+function horizonWanted(term) {
+  if (!term || !isBanServer()) return null;
+  const lo = wantedFromMinutes(term.min != null ? term.min : term.max);
+  const hi = wantedFromMinutes(term.max != null ? term.max : term.min);
+  if (!lo && !hi) return null;
+  return { min: lo, max: hi };
+}
+function horizonWantedLabel(w) {
+  if (!w || (!w.min && !w.max)) return '';
+  if (w.min === w.max) return `${w.max}★`;
+  return `${w.min}–${w.max}★`;
+}
+function horizonWantedChip(term) {
+  const w = horizonWanted(term);
+  if (!w) return '';
+  return `<span class="pen-chip wanted" title="Розыск по сроку: 10 минут = 1 звезда, максимум 5 звёзд">розыск ${escHtml(horizonWantedLabel(w))} · 10 мин = 1★</span>`;
+}
+function horizonMemoHtml() {
+  if (serverId() !== 'nova-sa') return '';
+  return `<div class="srv-memo horizon-memo">
+    <div class="srv-memo-title">Horizon — пересчёт сроков и розыск</div>
+    <div class="srv-memo-grid">
+      <span>1 месяц лишения свободы = <b>3 мин</b></span>
+      <span>1 год лишения свободы = <b>30 мин</b></span>
+      <span>КПЗ — до <b>30 мин</b></span>
+      <span>Федеральная тюрьма — до <b>50 мин</b></span>
+      <span>Розыск: <b>10 мин = 1★</b> (до 5★)</span>
+    </div>
+  </div>`;
+}
+function lawNotesHtml(doc) {
+  if (!doc || !doc.notesHtml) return '';
+  return `<div class="law-notes">
+    <div class="law-notes-title">Комментарии законодателя</div>
+    <div class="markdown law-notes-body">${doc.notesHtml}</div>
+  </div>`;
+}
+
 function penChips(r) {
   const chips = [];
   const puns = r.punishments && r.punishments.length ? r.punishments : r.punishment ? [r.punishment] : [];
   puns.forEach((p) => chips.push(`<span class="pen-chip">${escHtml(clipLine(p, 64))}</span>`));
   if (r.fine && !(r.punishment || '').includes(r.fine)) chips.push(`<span class="pen-chip fine">${escHtml(r.fine)}</span>`);
   if (r.term) chips.push(`<span class="pen-chip term">≈ ${escHtml(r.term.text)}</span>`);
+  if (r.term) chips.push(horizonWantedChip(r.term));
   if (r.stars) chips.push(`<span class="pen-chip ${isBanServer() ? 'ban' : 'wanted'}"${isSprpServer() ? ` title="${escHtml(SPRP_DECODE)}"` : ''}>${escHtml(starChipText(r.stars))}</span>`);
   return chips.length ? `<div class="res-pen">${chips.join('')}</div>` : '';
 }
@@ -1771,6 +1816,7 @@ function calcItemRow({ e, i }) {
       <div class="calc-item-sub">
         ${e.punishment || (e.punishments || []).length ? `<span>${escHtml(clipLine((e.punishments || []).join('; ') || e.punishment, 110))}</span>` : ''}
         ${tm ? `<span class="pen-chip term">≈ ${tm.min === tm.max ? tm.min : tm.min + '–' + tm.max} мин</span>` : ''}
+        ${tm ? horizonWantedChip(tm) : ''}
         ${fr ? `<span class="pen-chip fine">штраф ${fr.min === fr.max ? fmtMoney(fr.min) : fmtMoney(fr.min) + '–' + fmtMoney(fr.max)}</span>` : ''}
         ${e.stars ? `<span class="pen-chip ${isBanServer() ? 'ban' : 'wanted'}">${escHtml(starChipText(e.stars))}</span>` : ''}
       </div>
@@ -1799,17 +1845,18 @@ function renderCalcPunish(body) {
   const lawIdx = calcLawIdx();
   const banMode = isBanServer();
   const s = srv();
+  const memo = horizonMemoHtml();
   if (!lawIdx.length) {
     const emptyNote = banMode
-      ? 'Срок считается по пересчёту: 1 год лишения свободы = 30 минут, 1 месяц = 3 минуты. Звёзды статьи дают срок запрета на госслужбу (ст. 4.13 УК), в итог берётся максимальный.'
+      ? 'Срок считается по пересчёту: 1 год лишения свободы = 30 минут, 1 месяц = 3 минуты. КПЗ — до 30 минут, Федеральная тюрьма — до 50 минут. Звёзды статьи дают запрет на госслужбу (ст. 4.13 УК), а розыск — 10 минут срока = 1 звезда (до 5★).'
       : (serverId() === 'rmrp'
         ? `Срок считается по нормам УК РФ; в КоАП 1 игровой день = 1 реальная минута. ${SPRP_DECODE}: звёзды показывают приоритет розыска.`
         : 'Сроки и штрафы берутся из статей кодекса; явные OOC-минуты и розыскные звёзды учитываются как указано в законе.');
     body.innerHTML = calcItems.length
-      ? `<div class="calc-empty">
+      ? `${memo}<div class="calc-empty">
           <p><b>Здесь только законы.</b> Отмечены пункты правил — они считаются во вкладке «OOC · Админка» (доступна только во вкладке «Правила»).</p>
         </div>`
-      : `<div class="calc-empty">
+      : `${memo}<div class="calc-empty">
           <p><b>Пока пусто.</b> Отметьте статьи УК, ДК, АК и УПК кнопкой «<b>+</b>» в результатах поиска, в тексте кодекса или «+ Калькулятор» в карточке статьи — например, найдите <button class="ghost small" data-calc-search="${serverId() === 'rmrp' ? '§38' : '§6.2'}" type="button">${serverId() === 'rmrp' ? '§38' : '§6.2'}</button>.</p>
           <p class="calc-note">${emptyNote}</p>
           <p class="calc-note">Пункты правил складываются в OOC-калькуляторе — он доступен только во вкладке «Правила».</p>
@@ -1821,11 +1868,17 @@ function renderCalcPunish(body) {
   const t = calcTotals();
   const itemRows = lawIdx.map(calcItemRow).join('');
   const fineCodes = Object.keys(t.byCode).filter((c) => t.byCode[c] && t.byCode[c].hasFine);
+  const wMin = banMode && t.hasTerm ? wantedFromMinutes(t.termMin) : 0;
+  const wMax = banMode && t.hasTerm ? wantedFromMinutes(t.termMax) : 0;
+  const wantedTotal = wMin || wMax
+    ? `<div class="calc-total"><span class="calc-total-label">Розыск по сроку</span><b>${wMin === wMax ? `${wMax}★` : `${wMin}★ – ${wMax}★`} ${starsText(wMax, 5)}</b><span class="calc-total-sub">10 минут реального срока = 1★ · максимум 5★</span></div>`
+    : '';
   const starTotal = banMode
-    ? `${t.maxStars ? `<div class="calc-total"><span class="calc-total-label">Запрет на госслужбу</span><b>${escHtml(starsText(t.maxStars))} ${t.banYears} лет</b><span class="calc-total-sub">${t.banDays ? `${t.banDays} дн. · ` : ''}по самой тяжёлой статье</span></div>` : ''}`
+    ? `${t.maxStars ? `<div class="calc-total"><span class="calc-total-label">Запрет на госслужбу</span><b>${escHtml(starsText(t.maxStars))} ${t.banYears} лет</b><span class="calc-total-sub">${t.banDays ? `${t.banDays} дн. · ` : ''}по самой тяжёлой статье</span></div>` : ''}${wantedTotal}`
     : (t.maxStars ? `<div class="calc-total"><span class="calc-total-label">${isSprpServer() ? 'Максимальный розыск по СПРП' : 'Максимальный розыск'}</span><b>${escHtml(starsText(t.maxStars, isSprpServer() ? Math.max(5, t.maxStars) : 5))}</b><span class="calc-total-sub">${isSprpServer() ? `${SPRP_DECODE} · ` : ''}по самой тяжёлой статье</span></div>` : '');
 
   body.innerHTML = `
+    ${memo}
     <div class="calc-items">${itemRows}</div>
     <div class="calc-totals">
       ${t.hasSentence || t.hasTerm ? `<div class="calc-total"><span class="calc-total-label">Суммарный срок</span><b>${t.hasSentence ? fmtSentence(t.sentMin) + (t.sentMin !== t.sentMax ? ' – ' + fmtSentence(t.sentMax) : '') : '—'}</b>${t.hasTerm ? `<span class="calc-total-sub">≈ ${Math.round(t.termMin)}${t.termMin !== t.termMax ? '–' + Math.round(t.termMax) : ''} мин реального времени</span>` : ''}</div>` : ''}
@@ -1905,7 +1958,7 @@ const TIMER_PROFILES = {
   'nova-sa': {
     deadlines: [{ sec: 3600, label: 'Срок задержания — не более 1 часа (ПК 5.2)' }],
     note:
-      'Пауза останавливает срок: в него не включаются ожидание адвоката и прокурора, конфиденциальная беседа, допрос и просмотр видео (ПК 5.2). КПЗ здесь ни при чём: по ст. 4.5 УК виновный помещается в КПЗ как в пенитенциарное учреждение — это время отбывания наказания (комментарии законодателя: КПЗ до 30 мин), а не срок задержания.',
+      'Пауза останавливает срок: в него не включаются ожидание адвоката и прокурора, конфиденциальная беседа, допрос и просмотр видео (ПК 5.2). КПЗ здесь ни при чём: по ст. 4.5 УК виновный помещается в КПЗ как в пенитенциарное учреждение — это время отбывания наказания, а не срок задержания. Комментарии законодателя: 1 месяц лишения свободы = 3 мин, 1 год = 30 мин, КПЗ — до 30 мин, Федеральная тюрьма — до 50 мин; розыск — 10 мин = 1★.',
     rightsLabel: 'Права задержанного — ПК 5.5',
     rightsTarget: { code: 'ПК', num: '5.5' },
     mirandaTarget: { code: 'ПК', num: '5.5' },
@@ -2161,6 +2214,7 @@ function renderTimer() {
       <button class="ghost primary-wide-inline" id="timerToggle" type="button">▶ Старт</button>
       <button class="ghost" id="timerReset" type="button">Сброс</button>
     </div>
+    ${horizonMemoHtml()}
     <p class="calc-note">${escHtml(prof.note)}</p>
     <div class="timer-marks" id="timerMarks"></div>
     <div class="calc-protocol-label">Подтаймеры вызовов</div>
@@ -2649,7 +2703,7 @@ function bindMetaCardLinks() {
 async function openArticle(id, num) {
   const data = await api.getArticle(id, num);
   if (!data) return;
-  const { doc, article, html } = data;
+  const { doc, article, html, notesHtml } = data;
   currentDoc = {
     id: doc.id,
     docTitle: doc.title,
@@ -2671,12 +2725,13 @@ async function openArticle(id, num) {
   });
 
   const blocks = [];
+  const wanted = horizonWanted(article.term);
   const puns = article.punishments && article.punishments.length ? article.punishments : article.punishment ? [article.punishment] : [];
   if (puns.length) {
     blocks.push(`<div class="art-row punish">
       <span class="art-label">Наказание${puns.length > 1 ? 'я' : ''}</span>
       ${puns.map((p) => `<div class="art-value pun-item">${escHtml(p)}</div>`).join('')}
-      ${article.term ? `<div class="art-hint">≈ ${escHtml(article.term.text)} реального времени${article.term.source ? ` (${escHtml(article.term.source)})` : ''}</div>` : ''}
+      ${article.term ? `<div class="art-hint">≈ ${escHtml(article.term.text)} реального времени${article.term.source ? ` (${escHtml(article.term.source)})` : ''}${wanted ? ` · розыск ${escHtml(horizonWantedLabel(wanted))} (10 мин = 1★)` : ''}</div>` : ''}
     </div>`);
   }
   if (article.fine && !(article.punishment || '').includes(article.fine)) {
@@ -2693,7 +2748,7 @@ async function openArticle(id, num) {
     const label = banMode ? 'Запрет на госслужбу' : sprp ? 'Розыск по СПРП' : 'Розыск';
     let hint;
     if (banMode) {
-      hint = `Срок запрета: ${rule.banYears ?? '—'} лет${rule.banDays ? ` (${rule.banDays} дн.)` : ''} (УК 4.13)`;
+      hint = `Срок запрета: ${rule.banYears ?? '—'} лет${rule.banDays ? ` (${rule.banDays} дн.)` : ''} (УК 4.13)${wanted ? ` · розыск по сроку: ${horizonWantedLabel(wanted)} (10 мин = 1★)` : ''}`;
     } else if (sprp) {
       hint = `${SPRP_DECODE}. ${article.stars}★ — приоритет розыска: чем больше звёзд, тем выше приоритет.`;
     } else {
@@ -2718,7 +2773,7 @@ async function openArticle(id, num) {
     ${blocks.length ? `<div class="art-blocks">${blocks.join('')}</div>` : ''}
   </div>`;
 
-  docBody.innerHTML = head + lawPartsHtml(article) + docMetaCard(doc, article) + (html ? `<div class="art-text markdown">${html}</div>` : '');
+  docBody.innerHTML = head + lawPartsHtml(article) + docMetaCard(doc, article) + horizonMemoHtml() + lawNotesHtml({ notesHtml }) + (html ? `<div class="art-text markdown">${html}</div>` : '');
   hidePanels();
   syncBrowseRow(doc.id);
   bindMetaCardLinks();
@@ -2758,7 +2813,7 @@ async function openDoc(id, article) {
     e.preventDefault();
     api.openUrl(doc.url);
   });
-  docBody.innerHTML = docMetaCard(doc) + (doc.articles && doc.articles.length ? lawDocHtml(doc) : doc.html);
+  docBody.innerHTML = docMetaCard(doc) + horizonMemoHtml() + lawNotesHtml(doc) + (doc.articles && doc.articles.length ? lawDocHtml(doc) : doc.html);
   hidePanels();
   syncBrowseRow(doc.id);
   bindMetaCardLinks();
