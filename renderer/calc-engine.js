@@ -115,7 +115,7 @@
     return { factor:1, termMin:0, termMax:0, hasTerm:false, sentMin:0, sentMax:0, hasSentence:false,
       fineMin:0, fineMax:0, hasFine:false, maxStars:0, banYears:0, banDays:0, wantedMin:null, wantedMax:null, wantedSource:null, wantedExecutionMin:null, wantedExecutionMax:null, byCode:{},
       warnings:[], errors:[], info:[], alternatives:[], unresolved:[], complete:true,
-      items:[], acceptedKeys:[], excludedItems:[], additionalMeasures:[], authorities:[], execution:null, compensation:[], statutorySentence:null };
+      items:[], acceptedKeys:[], noChargeKeys:[], excludedItems:[], additionalMeasures:[], authorities:[], execution:null, compensation:[], statutorySentence:null };
   }
   function resolvePolicy(policy, id) {
     if (policy && typeof policy.getPolicy === 'function') return policy.getPolicy(id);
@@ -191,8 +191,8 @@
         const exempt=choice.registrationException||'no';
         ask(key,'registrationException',label+': исключение для недавно приобретённого ТС (не более 15 км)',[{id:'no',label:'Исключение не применяется'},{id:'yes',label:String(item.num)==='12'?'Приобретено в автосалоне; пройдено не более 15 км':'После приобретения пройдено не более 15 км'}],exempt,false);
         if(!['yes','no'].includes(exempt)){error(label+': неизвестное исключение.');continue;}
-        if(exempt==='yes'){info(label+': ответственность не наступает по исключению статьи.');(out.acceptedKeys ||= []).push(key);continue;}
-        if(String(item.num)==='13'&&inputItems.some((x,i)=>x&&normalizeCode(x.code)==='ДК'&&String(x.num)==='12'&&(!hEpisode(x)||!hEpisode(item)||hEpisode(x)===hEpisode(item)))){
+        if(exempt==='yes'){info(label+': ответственность не наступает по исключению статьи.');out.noChargeKeys.push(key);continue;}
+        if(String(item.num)==='13'&&inputItems.some((x,i)=>x&&normalizeCode(x.code)==='ДК'&&String(x.num)==='12'&&(hEpisode(x)===hEpisode(item)))){
           info('ДК 13 исключена: отсутствие знаков в том же эпизоде наказуемо только по ДК 12. Разные эпизоды указываются отдельно.');continue;
         }
       }
@@ -384,7 +384,7 @@
           ask(key,field,label+': '+ap.conditionLabel,[{id:'yes',label:'Да'},{id:'no',label:'Нет'}],condition,true);
           if(!condition)continue;
           if(!['yes','no'].includes(condition)){error(label+': неизвестное условие.');continue;}
-          if(condition==='no'){info(label+': предусмотренное условие штрафа отсутствует.');continue;}
+          if(condition==='no'){info(label+': предусмотренное условие штрафа отсутствует.');out.noChargeKeys.push(key);continue;}
         }
         if(code==='ДК'&&ap.condition==='conditionalCustody'){
           const field=ap.conditionField||'conditionConfirmed';
@@ -756,9 +756,9 @@
     const accepted=new Set(out.acceptedKeys);
     out.excludedItems=[...selected.values()].filter(x=>!accepted.has(x.key)).map(x=>({
       ...x,
-      reason:out.errors.concat(out.warnings).find(msg=>msg.startsWith(x.label+':')) || 'Нет подтверждённой применимой санкции или не заполнены обязательные условия.'
+      reason:out.errors.concat(out.warnings,out.info).find(msg=>msg.startsWith(x.label+':')) || 'Нет подтверждённой применимой санкции или не заполнены обязательные условия.'
     }));
-    if(selected.size&&!accepted.size&&!out.errors.length&&!out.unresolved.length)
+    if(selected.size&&!accepted.size&&!out.noChargeKeys.length&&!out.errors.length&&!out.unresolved.length)
       error('Нет подтверждённых самостоятельных статей для расчёта и протокола.');
     out.complete=!out.errors.length&&!out.unresolved.length;
     out.sources=uniq(acc.map(x=>x.code)).flatMap(code=>codePolicy(policy,p,id,code).source||[]);
