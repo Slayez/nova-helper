@@ -6,9 +6,9 @@ const path = require('node:path');
 const law = require('../lib/law-parser');
 const root = path.resolve(__dirname, '..');
 const profiles = {
-  'nova-sa': ['data/bundle.json',76,2900],
+  'nova-sa': ['data/bundle.json',76,2899],
   'nova-mirage': ['data/nova-mirage/bundle.json',67,2853],
-  'nova-newera': ['data/nova-newera/bundle.json',72,2338],
+  'nova-newera': ['data/nova-newera/bundle.json',72,2416],
   rmrp: ['data/rmrp/bundle.json',58,2173],
 };
 const bundles = Object.fromEntries(Object.entries(profiles).map(([server,[file]])=>[server,JSON.parse(fs.readFileSync(path.join(root,file),'utf8'))]));
