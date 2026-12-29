@@ -2144,3 +2144,14 @@ mark.find-current {
 .calc-episode-actions { position: absolute; right: 0; top: calc(100% + 4px); z-index: 15; width: min(230px,70vw); padding: 9px; border: 1px solid #5d5879; border-radius: 7px; background: #242536; box-shadow: 0 8px 20px #090912aa; display: grid; gap: 7px; }
 .calc-episode-actions label { display: grid; gap: 4px; font-size: 11px; color: #ccc9dd; }
 .calc-episode-actions select { width:100%; min-width: 0; padding: 6px; border: 1px solid #62627d; border-radius: 5px; color: #edebf5; background:#171821; }
+
+/* Default calculation has no wall of optional controls. Required conditions
+   stay expanded; reopening uses the same fixed-width context slots. */
+.calc-case-context > summary, .calc-authority-details > summary { display:flex; align-items:center; justify-content:space-between; gap:8px; cursor:pointer; list-style:none; color:var(--text); font-size:12px; }
+.calc-case-context > summary::-webkit-details-marker, .calc-authority-details > summary::-webkit-details-marker {display:none;}
+.calc-case-context > summary::before, .calc-authority-details > summary::before { content:"▸"; color:#a692f2; font-size:12px; }
+.calc-case-context[open] > summary::before, .calc-authority-details[open] > summary::before { content:"▾"; }
+.calc-case-context > summary > b, .calc-authority-details > summary > b { margin-right:auto; }
+.calc-case-context[open] > summary, .calc-authority-details[open] > summary { margin-bottom:8px; }
+.calc-case-context[data-required-context] > summary {cursor:default;}
+.choice-count {color:var(--muted);font-size:10px;}

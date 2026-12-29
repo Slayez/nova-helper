@@ -1951,13 +1951,14 @@ function renderCalcPunish(body) {
     }
     if (t.execution) {
       const e = t.execution;
-      totals.push(total('Исполнение',escHtml(e.venue === 'federal' ? 'Федеральная тюрьма' : 'КПЗ'),`Лимит ${e.cap} мин${e.rawMax != null && e.rawMax > e.cap ? ' · исходно '+escHtml(formatBounds(e.rawMin,e.rawMax,n=>Math.round(n)+' мин')) : ''}`,'calc-total-venue','data-calc-metric="venue"'));
+      totals.push(total('Исполнение',escHtml(e.venue === 'federal' ? 'Федеральная тюрьма' : e.venue==='regional' ? 'КПЗ' : 'Не уточнено'),`Лимит ${e.cap} мин${e.rawMax != null && e.rawMax > e.cap ? ' · исходно '+escHtml(formatBounds(e.rawMin,e.rawMax,n=>Math.round(n)+' мин')) : ''}`,'calc-total-venue','data-calc-metric="venue"'));
     }
   }
   const unresolved = new Set(Array.isArray(t.unresolved) ? t.unresolved.map(String) : []);
   // Keep controls already on screen in their existing order. New dependent
   // questions go after them, rather than moving ahead of the edited select.
   const choiceId = (key, field) => JSON.stringify([String(key || '@global'), String(field)]);
+  const contextWasOpen=Boolean(body.querySelector('.calc-case-context[open]'));
   const oldSlots = [...body.querySelectorAll('.calc-choice-slot')];
   const previousOrder = new Map(oldSlots.map((el,index)=>[choiceId(el.dataset.choiceKey,el.dataset.choiceField),index]));
   const expanded = new Set(oldSlots.filter(el=>el.dataset.choiceExpanded==='true').map(el=>choiceId(el.dataset.choiceKey,el.dataset.choiceField)));
@@ -1978,10 +1979,11 @@ function renderCalcPunish(body) {
   const measures = Array.isArray(t.additionalMeasures) ? t.additionalMeasures : [];
   const measuresHtml = measures.length ? `<section class="calc-measures"><div class="calc-section-heading"><h2>Дополнительные меры</h2></div>${measures.map(m=>`<div class="calc-measure"><span class="calc-measure-tag ${m.required?'required':''}">${m.required?'Обязательно':'По условию'}</span><div><b>${escHtml(String(m.label||'Мера'))}</b>${m.text?`<p>${escHtml(String(m.text))}</p>`:''}${m.source?`<small>${escHtml(typeof m.source==='string'?m.source:[m.source.code,m.source.article].filter(Boolean).join(' '))}</small>`:''}</div></div>`).join('')}</section>` : '';
   const authorityStatus = t.authorityStatus;
-  const authorityText = authorityStatus==='notChecked'?'':typeof authorityStatus==='string'?authorityStatus:authorityStatus?.label || authorityStatus?.status || '';
+  const authorityText = typeof authorityStatus==='string'?authorityStatus:authorityStatus?.label || authorityStatus?.status || '';
   const authorityRows = Array.isArray(t.authorities) ? t.authorities : [];
-  const authorityHtml = authorityText || authorityRows.length ? `<section class="calc-authority"><div class="calc-section-heading"><h2>Полномочия</h2>${authorityText?`<span class="calc-authority-badge ${['denied','blocked'].includes(authorityText)?'denied':''}">${escHtml(({denied:'Исполнение недоступно',blocked:'Исполнение недоступно',allowed:'Подтверждены',unknown:'Требуется проверка',conditional:'Зависят от условий',transfer:'Передача дела'})[authorityText]||authorityText)}</span>`:''}</div>${authorityRows.map(x=>`<p>${escHtml(typeof x==='string'?x:[x.label||x.role,x.text||x.reason].filter(Boolean).join(' · '))}</p>`).join('')}</section>` : '';
-  const contextHtml = choiceFields ? `<section class="calc-choice-panel"><div class="calc-section-heading"><h2>Контекст дела</h2>${pendingChoices.length?`<span class="choice-needed">Обязательно: ${pendingChoices.length}</span>`:''}</div><p class="calc-context-note">Базовый вариант не подтверждает факты дела. Нажмите параметр, чтобы указать условия.</p><div class="calc-choice-grid">${choiceFields}</div></section>` : '';
+  const authorityDescriptions=[...new Set(authorityRows.map(x=>typeof x==='string'?x:(x.text||x.reason||x.label||'')).filter(Boolean))];
+  const authorityHtml = authorityText || authorityDescriptions.length ? `<details class="calc-authority calc-authority-details"${t.authorized===false?' open':''}><summary><b>Полномочия</b>${authorityText?`<span class="calc-authority-badge ${['denied','blocked'].includes(authorityText)?'denied':''}">${escHtml(({denied:'Исполнение недоступно',blocked:'Исполнение недоступно',allowed:'Подтверждены',notChecked:'Не проверены',unknown:'Требуется проверка',conditional:'Зависят от условий',transfer:'Передача дела'})[authorityText]||authorityText)}</span>`:''}</summary>${authorityDescriptions.map(x=>`<p>${escHtml(x)}</p>`).join('')}</details>` : '';
+  const contextHtml = choiceFields ? `<details class="calc-choice-panel calc-case-context"${pendingChoices.length||contextWasOpen?' open':''}${pendingChoices.length?' data-required-context':''}><summary><b>${pendingChoices.length?'Уточните условия':'Дополнительные условия'}</b><span class="${pendingChoices.length?'choice-needed':'choice-count'}">${pendingChoices.length?'Обязательно: '+pendingChoices.length:choices.length+' параметров'}</span></summary><p class="calc-context-note">Базовый вариант не подтверждает факты дела. Нажмите параметр, чтобы изменить.</p><div class="calc-choice-grid">${choiceFields}</div></details>` : '';
   const manualHtml = manualRows ? `<section class="calc-manual"><div class="calc-section-heading"><h2>Ручная проверка</h2><span class="choice-needed">${manualKeys.length}</span></div>${manualRows}</section>` : '';
   const protocol = protocolLine(t);
   const arithmetic = serverId() === 'nova-newera' && lawIdx.filter(({e})=>e.code==='УК').length > 1;
@@ -2018,7 +2020,7 @@ function renderCalcPunish(body) {
     ${rationale}
   `;
   for(const el of body.querySelectorAll('[data-episode-edit]')) if(oldEpisode.includes(el.dataset.episodeEdit)) el.open=true;
-  if (cp) cp.disabled = !complete || !protocol || Boolean(t.provisional);
+  if (cp) cp.disabled = !complete || !protocol || Boolean(t.provisional) || t.authorized===false;
 }
 
 function renderCalcAdmin(body) {
@@ -3475,6 +3477,7 @@ $('calcBody')?.addEventListener('click', async (e) => {
     (next?.querySelector('[data-calc-choice-field]') || next?.querySelector('[data-choice-edit]'))?.focus({preventScroll:true});
     return;
   }
+  if (e.target.closest('[data-required-context] > summary')) { e.preventDefault(); return; }
   if (e.target.closest('[data-calc-dismiss]')) { calcNotices = []; saveCalcNotices(); renderCalc(); return; }
   if (e.target.closest('[data-calc-revalidate]')) { await revalidateCalcState(); return; }
   const searchBtn = e.target.closest('[data-calc-search]');
