@@ -308,7 +308,7 @@
       if(id==='nova-newera'){
         const restricted=eraRestrictedActors(chosen.tag || item.tag) || ap.actors || null;
         if(restricted){
-          ask('@global','actor','Кто уполномочен назначить наказание?',[{id:'court',label:'Суд'},{id:'prosecutor',label:'Уполномоченная прокуратура'},{id:'officer',label:'Иной сотрудник'}],actor,true);
+          ask('@global','actor','Кто уполномочен назначить наказание?',restricted.map(id=>({id,label:{court:'Суд',prosecutor:'Уполномоченная прокуратура',officer:'Иной сотрудник'}[id]||id})),actor,true);
           if(!actor)continue;
           if(!restricted.includes(actor)){error(label+': дело относится к исключительной компетенции '+(restricted.length===1&&restricted[0]==='court'?'суда':restricted.length===1?'прокуратуры':'суда или прокуратуры')+' (УК 4.7 / АК 9.1).');continue;}
         }
@@ -942,7 +942,18 @@
     // Policy notes are informational, not guessed computational rules.
     if(Array.isArray(p.warnings)) for(const w of p.warnings) if(typeof w==='string') warn(w);
     out.warnings=uniq(out.warnings);out.errors=uniq(out.errors);out.info=uniq(out.info);out.unresolved=uniq(out.unresolved);
-    const altKeys=new Set();out.alternatives=out.alternatives.filter(a=>{let k=a.key+':'+a.field;if(altKeys.has(k))return false;altKeys.add(k);return true;});
+    const altKeys=new Map();
+    for(const a of out.alternatives){
+      const k=a.key+':'+a.field,prev=altKeys.get(k);
+      if(!prev){altKeys.set(k,a);continue;}
+      prev.required=prev.required||a.required;
+      if(k==='@global:actor'&&prev.kind==='select'&&a.kind==='select'){
+        const allowed=new Set(a.choices.map(c=>String(c.id)));
+        prev.choices=prev.choices.filter(c=>allowed.has(String(c.id)));
+        if(!prev.choices.length)error('У выбранных статей разные исключительные полномочия: разделите дело или проверьте порядок назначения вручную.');
+      }
+    }
+    out.alternatives=[...altKeys.values()];
     out.acceptedKeys=uniq([...out.acceptedKeys,...acc.map(x=>x.key)]);
     const accepted=new Set(out.acceptedKeys);
     out.excludedItems=[...selected.values()].filter(x=>!accepted.has(x.key)).map(x=>({

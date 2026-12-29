@@ -1038,9 +1038,10 @@ function wantedText(min,max) {
 }
 function wantedMeter(min,max) {
   const exact = min != null && max != null && Number(min) === Number(max);
-  const filled = Math.max(0,Math.min(5,Number(min) || 0));
-  const possible = Math.max(filled,Math.min(5,max == null ? filled : Number(max)));
-  return `<span class="wanted-meter" aria-hidden="true">${Array.from({length:5},(_,i)=>`<span class="${i<filled?'lit':i<possible&&!exact?'possible':'unlit'}">★</span>`).join('')}</span>`;
+  const limit=isSprpServer()?Math.max(6,Number(min)||0,Number(max)||0):5;
+  const filled = Math.max(0,Math.min(limit,Number(min) || 0));
+  const possible = Math.max(filled,Math.min(limit,max == null ? filled : Number(max)));
+  return `<span class="wanted-meter" aria-hidden="true">${Array.from({length:limit},(_,i)=>`<span class="${i<filled?'lit':i<possible&&!exact?'possible':'unlit'}">★</span>`).join('')}</span>`;
 }
 function horizonMemoHtml() {
   if (serverId() !== 'nova-sa') return '';
@@ -1994,7 +1995,7 @@ function renderCalcPunish(body) {
   // legal uncertainty, missing inputs and any newer-bundle warning expanded.
   const policyWarnings = new Set(window.RPCalcPolicy?.getPolicy?.(serverId())?.warnings || []);
   const warnings = Array.isArray(t.warnings) ? [...new Set(t.warnings)] : [];
-  const actionableWarnings = warnings.filter(w=>!policyWarnings.has(w) && !(arithmetic && /^УК New Era 1\.3 устанавливает/.test(w)));
+  const actionableWarnings = warnings.filter(w=>!policyWarnings.has(w) && !(t.authorityErrors||[]).includes(w) && !(t.authorityStatus==='notChecked'&&w.includes('право конкретного сотрудника')) && !(arithmetic && /^УК New Era 1\.3 устанавливает/.test(w)));
   const backgroundWarnings = warnings.filter(w=>!actionableWarnings.includes(w));
   const information = Array.isArray(t.info) ? [...new Set(t.info)] : [];
   const compensation = (Array.isArray(t.compensation) ? t.compensation : []).map(c=>[c.label,c.text,(c.min!=null||c.max!=null)?formatBounds(c.min,c.max,fmtMoney):''].filter(Boolean).join(': '));
