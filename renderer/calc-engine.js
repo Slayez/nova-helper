@@ -143,6 +143,11 @@
     const criminal=p.criminal || {};
     const choiceMap=options.itemChoices || {};
     const acc=[];
+    const horizon=id==='nova-sa';
+    const measure=(key,label,text,required,source)=>out.additionalMeasures.push({key,label,text,required,source});
+    const authority=(key,label,text,source)=>out.authorities.push({key,label,text,source});
+    const inputItems=Array.isArray(items)?items:[];
+    const hEpisode=episodeKey;
     const seen=new Set(), sharedSanctions=new Set(), selected=new Map();
     const actor=options.actor || '';
     for(const [field,allowed] of Object.entries({actor:['court','prosecutor','officer'],aggregation:['absorb','full','partial'],sameJurisdiction:['yes','no'],newDuringDetention:['yes','no'],reasonConfirmed:['yes','no'],venue:['regional','federal'],adminAggravating:['yes','no']}))if(options[field]!=null&&options[field]!==''&&!allowed.includes(options[field]))error('Недопустимое значение настройки: '+field+'.');
@@ -167,17 +172,29 @@
         sharedSanctions.add(group);
       }
       const choice={...(item.choice || {}),...(choiceMap[key] || choiceMap[String(item.docId)+'#'+String(item.num)] || {})};
-      const invalid=Object.entries({mode:['custody','fine','both','other','compensation'],stage:['completed','attempt','preparation'],recurrence:['first','repeat'],specialDoubling:['yes','no'],adminAggravating:['yes','no'],refusedWarning:['yes','no'],conditionConfirmed:['yes','no'],additionalCustody:['yes','no'],jurisdiction:['regional','federal']}).find(([field,allowed])=>choice[field]!=null&&choice[field]!==''&&!allowed.includes(choice[field]));
+      const invalid=Object.entries({mode:['custody','fine','both','other','compensation','deal'],stage:['completed','attempt','preparation'],recurrence:['first','repeat'],specialDoubling:['yes','no'],adminAggravating:['yes','no'],refusedWarning:['yes','no'],conditionConfirmed:['yes','no'],additionalCustody:['yes','no'],jurisdiction:['regional','federal']}).find(([field,allowed])=>choice[field]!=null&&choice[field]!==''&&!allowed.includes(choice[field]));
       if(invalid){error(label+': недопустимое значение выбора '+invalid[0]+'.');continue;}
       const baseText=[item.title,item.heading,item.status,item.punishment].filter(Boolean).join(' ');
       if (/утратил[аио]?\s+силу|исключен[ао]?\s+из|отменен[ао]?\s+стать/i.test(baseText) || item.repealed===true || item.status==='repealed' || item.active===false) {
         error(label+': статья утратила силу; исключено из расчёта.'); continue;
       }
+      if(horizon&&code==='ДК'&&['12','13'].includes(String(item.num))){
+        const exempt=choice.registrationException||'no';
+        ask(key,'registrationException',label+': исключение для недавно приобретённого ТС (не более 15 км)',[{id:'no',label:'Исключение не применяется'},{id:'yes',label:String(item.num)==='12'?'Приобретено в автосалоне; пройдено не более 15 км':'После приобретения пройдено не более 15 км'}],exempt,false);
+        if(!['yes','no'].includes(exempt)){error(label+': неизвестное исключение.');continue;}
+        if(exempt==='yes'){info(label+': ответственность не наступает по исключению статьи.');(out.acceptedKeys ||= []).push(key);continue;}
+        if(String(item.num)==='13'&&inputItems.some((x,i)=>x&&normalizeCode(x.code)==='ДК'&&String(x.num)==='12'&&(!hEpisode(x)||!hEpisode(item)||hEpisode(x)===hEpisode(item)))){
+          info('ДК 13 исключена: отсутствие знаков в том же эпизоде наказуемо только по ДК 12. Разные эпизоды указываются отдельно.');continue;
+        }
+      }
       let chosen=item;
       const parts=Array.isArray(item.parts)?item.parts:[];
       if(chosen.requiresPart&&parts.length===0){error(label+': необходимо выбрать часть, но части не распознаны.');out.unresolved.push(key+':partId');continue;}
       if(!parts.length&&choice.partId){error(label+': сохранённая часть отсутствует.');continue;}
-      if (parts.length) {
+      if (parts.length&&horizon&&code==='АК'&&String(item.num)==='6.8'&&!choice.partId) {
+        chosen={...item,...parts[0],num:item.num,parts:[],fineRange:{min:100,max:25000},term:null,sentence:null,punishments:parts[0].punishments||[],fine:parts[0].fine||'',punishment:parts[0].punishment||''};
+        ask(key,'partId',label+': часть для протокола (сумма одинакова)',parts.map((part,i)=>({id:String(part.id||part.label||i),label:String(part.label||('Часть '+(i+1)))})),'',false);
+      } else if (parts.length) {
         const choices=parts.map((part,i)=>({id:String(part.id || part.label || i),label:String(part.label || ('Часть '+(i+1)))+(part.punishment?' — '+String(part.punishment).slice(0,160):'')}));
         let partId=choice.partId==null?'':String(choice.partId);
         if (!partId && parts.length===1) partId=choices[0].id;
@@ -191,20 +208,45 @@
       let sentence=durationRange(chosen,'sentence',raw);
       let term=durationRange(chosen,'term',raw);
       let fine=readRange(ap.fineRange)||fineFromText(chosen,cp,id);
+      const hNum=String(item.num);
+      if(horizon&&code==='ДК'&&hNum==='75')fine=range(null,10000);
+      if(horizon&&code==='ДК'&&hNum==='43'){
+        const category=choice.speedCategory||'';
+        const values=[{id:'low',label:'Подтверждено превышение более 10, не более 25 км/ч — $2 500'},{id:'medium',label:'Подтверждено превышение более 26, не более 40 км/ч — $5 000'},{id:'high',label:'Подтверждено превышение более 41 км/ч — до $10 000'},{id:'manual',label:'Категория не установлена / ручная проверка'}];
+        ask(key,'speedCategory',label+': подтверждённая категория нарушения (без требования прибора)',values,category,true);
+        if(!category||category==='manual'){warn(label+': без подтверждённой категории штраф не рассчитан; не назначайте по предполагаемой скорости.');out.unresolved.push(key+':speedCategory');continue;}
+        if(!values.some(v=>v.id===category)){error(label+': неизвестная категория.');continue;}
+        fine=category==='low'?range(2500,2500):category==='medium'?range(5000,5000):range(null,10000);
+      }
+      if(horizon&&code==='УК'&&hNum==='10.8'){
+        const mode=choice.mode||'';
+        ask(key,'mode',label+': возмещение ущерба или лишение свободы',[{id:'compensation',label:'Возмещение ущерба до $10 000'},{id:'custody',label:'Лишение свободы до 5 месяцев'}],mode,true);
+        if(!mode)continue;
+        if(mode==='compensation'){
+          numberAsk(key,'compensationAmount',label+': размер возмещения ущерба (необязательно)',0,10000,choice.compensationAmount,false);
+          const amount=choice.compensationAmount;
+          if(amount!=null&&amount!==''&&(!finite(amount)||!Number.isSafeInteger(Number(amount))||Number(amount)<0||Number(amount)>10000)){error(label+': возмещение не может превышать $10 000.');continue;}
+          out.compensation.push({key,label,text:'Возмещение нанесённого ущерба до $10 000 (УК 10.8)',min:finite(amount)?Number(amount):null,max:finite(amount)?Number(amount):10000,source:'УК 10.8'});
+          (out.acceptedKeys ||= []).push(key);continue;
+        }
+        if(mode!=='custody'){error(label+': эта статья предусматривает только возмещение или срок.');continue;}
+        fine=null;sentence=range(null,5);term=range(null,15);
+      }
       // General legal provisions describe rules, not independently punishable offenses.
       if (id==='nova-sa' && code==='УК' && Number(String(item.num).split('.')[0])<6 ||
           id==='nova-sa' && code==='АК' && Number(String(item.num).split('.')[0])<5 ||
           id==='nova-sa' && code==='ДК' && Number(String(item.num).split('.')[0])<12) {
         warn(label+': общая норма, не отдельное правонарушение; исключена.'); continue;
       }
-      if (/возмещени[а-яё]*\s+(?:нанесенн[а-яё]*\s+)?ущерб|возмещени[а-яё]*\s+вред/i.test(raw)) {
+      if (!(horizon&&code==='УК'&&hNum==='10.8') && /возмещени[а-яё]*\s+(?:нанесенн[а-яё]*\s+)?ущерб|возмещени[а-яё]*\s+вред/i.test(raw)) {
         const comp=raw.slice(raw.search(/возмещени/i)).split(/или|либо/i)[0];
         out.compensation.push({key,label,text:comp});
         info(label+': возмещение ущерба отдельно от штрафа.');
       }
       if (ap.quantity || /за каждый\s+килограмм|за каждый\s+кг/i.test(raw)) {
         const amounts=moneyNumbers(raw), unit=amounts[0], cap=amounts.length>1 ? Math.max(...amounts) : null;
-        numberAsk(key,'quantity',label+': килограммы сверх нормы',1,null,choice.quantity,true);
+        numberAsk(key,'quantity',label+': килограммы сверх нормы',horizon?0.001:1,null,choice.quantity,true);
+        if(horizon)out.alternatives[out.alternatives.length-1].step='any';
         if (!finite(choice.quantity) || Number(choice.quantity)<=0 || (!ap.quantity&&!finite(unit))) {
           if (finite(choice.quantity) && Number(choice.quantity)<=0) error(label+': количество должно быть положительным.');
           continue;
@@ -229,7 +271,7 @@
       const providedStars=Math.max(0,Number(chosen.stars)||0);
       const stars=id==='nova-newera'&&code==='УК'&&policy&&typeof policy.deriveStars==='function' ? (policy.deriveStars(id,sentence&&sentence.max,providedStars)||0) : providedStars;
       const replacementFine=code==='УК'&&prison&&Array.isArray(criminal.fineBands)?readRange(criminal.fineBands[stars]):null;
-      let mode=choice.mode || '', fixedChoice=false;
+      let mode=choice.mode || '', fixedChoice=horizon&&code==='УК'&&hNum==='10.8';
       if(id==='nova-newera'&&['АК','ДК'].includes(code)){
         if(ap.condition==='refusedWarning'||(/предупрежден/i.test(raw)&&/в случае отказа|неисполнен/i.test(raw))){
           const refusal=choice.refusedWarning||'';
@@ -290,8 +332,8 @@
         if (!values.some(x=>x.id===mode)) {error(label+': недопустимая мера.');continue;}
       } else if (replacementFine&&!fixedChoice) {
         mode=mode||'custody';
-        if(!['custody','fine'].includes(mode)){error(label+': выбранная мера не предусмотрена.');continue;}
-        ask(key,'mode',label+': вид наказания (замена срока штрафом)',[{id:'custody',label:'Лишение свободы'},{id:'fine',label:'Уголовный штраф вместо срока'}],mode,false);
+        if(!['custody','fine',...(horizon?['deal']:[])].includes(mode)){error(label+': выбранная мера не предусмотрена.');continue;}
+        ask(key,'mode',label+': вид наказания (замена срока штрафом)',[{id:'custody',label:'Лишение свободы'},{id:'fine',label:'Уголовный штраф вместо срока'},...(horizon?[{id:'deal',label:'Судебная сделка со следствием (УК 4.11 ч.2)'}]:[])],mode,false);
       } else if (fine&&prison&&!fixedChoice) {
         // Only clearly stated concurrent sanctions may be added together.
         if (/а также|\sи\s/.test(raw)) {
@@ -306,7 +348,16 @@
         if(!fixedChoice&&mode&&mode!==sole){error(label+': выбранная мера не соответствует санкции.');continue;}
         mode=mode||sole;
       }
-      if (mode==='fine' && replacementFine) {
+      if(mode==='deal'&&horizon&&replacementFine){
+        ask('@global','actor','Кто назначает наказание',[{id:'court',label:'Суд'},{id:'prosecutor',label:'Прокурор'},{id:'officer',label:'Сотрудник'}],actor,true);
+        const confirmed=choice.dealConfirmed||'';
+        ask(key,'dealConfirmed',label+': судом подтверждена заявленная сделка со следствием?', [{id:'yes',label:'Да'},{id:'no',label:'Нет'}],confirmed,true);
+        if(!actor||!confirmed)continue;
+        if(actor!=='court'||confirmed!=='yes'){error(label+': исключение УК 4.11 ч.2 действует только по судебной сделке.');continue;}
+        fine=range(replacementFine.min/2,replacementFine.min/2);mode='fine';fixedChoice=true;
+        info(label+': половина минимального штрафа по УК 4.15 назначена судом в рамках сделки (УК 4.11 ч.2); принудительные работы отдельно по решению суда.');
+      }
+      if (mode==='fine' && replacementFine && !(horizon&&choice.mode==='deal')) {
         ask('@global','actor','Кто назначает уголовный штраф',[{id:'court',label:'Суд'},{id:'prosecutor',label:'Уполномоченный прокурор'},{id:'officer',label:'Иной сотрудник'}],actor,true);
         if (!actor) continue;
         const allowed=criminal.fineActorsByStars&&criminal.fineActorsByStars[stars]||['court','prosecutor'];
@@ -320,7 +371,7 @@
         continue;
       }
       if (!['custody','fine','both'].includes(mode)) {error(label+': неизвестный вид наказания.'); continue;}
-      if ((mode==='fine'||mode==='both') && ((id==='nova-mirage'&&code==='УК') || (ap.actors&&ap.actors.length) || /суд\s*\/\s*прокуратур|прокуратур\s*\/\s*суд|взимается сотрудниками прокуратуры|назначается прокуратурой или судом/i.test(rawAll+' '+String(chosen.tag||'')))) {
+      if ((mode==='fine'||mode==='both') && ((id==='nova-mirage'&&code==='УК') || (ap.actors&&ap.actors.length) || /суд\s*\/\s*прокуратур|прокуратур\s*\/\s*суд|назначается прокуратурой или судом/i.test(rawAll+' '+String(chosen.tag||'')) || (!horizon&&/взимается сотрудниками прокуратуры/i.test(rawAll)))) {
         ask('@global','actor','Кто назначает штраф',[{id:'court',label:'Суд'},{id:'prosecutor',label:'Прокурор'},{id:'officer',label:'Сотрудник'}],actor,true);
         if(!actor)continue;
         if(!(ap.actors||['court','prosecutor']).includes(actor)){error(label+': выбранное лицо не уполномочено назначить этот штраф.');continue;}
@@ -347,7 +398,7 @@
             if (id==='nova-mirage'&&previousSentence&&term) {term=null;warn(label+': минуты после изменения стадии не подтверждены.');}
           } else {error(label+': правило стадии отсутствует.');continue;}
         }
-      } else if (stage!=='completed') {warn(label+': для выбранной стадии требуется отдельное правовое решение.');out.unresolved.push(key+':stage');continue;}
+      } else if (horizon&&code==='УК'&&stage!=='completed') {info(label+': УК 1.5 — применяется та же статья без автоматической скидки.');} else if (stage!=='completed') {warn(label+': для выбранной стадии требуется отдельное правовое решение.');out.unresolved.push(key+':stage');continue;}
       if (id==='rmrp'&&code==='АК'&&fine&&/глава\s+(?:IX|9)(?=\W|$)/i.test(String(chosen.chapter||item.chapter||''))) {
         const double=choice.specialDoubling||'no';
         ask(key,'specialDoubling',label+': госслужащий, глава IX КоАП 4.7',[{id:'no',label:'Нет'},{id:'yes',label:'Да, госслужащий'}],double,false);
@@ -384,6 +435,21 @@
       const fed=/ФЕДЕРАЛЬН/i.test(metadata),reg=/РЕГИОНАЛЬН/i.test(metadata);
       const jurisdiction=fed&&!reg?'federal':reg&&!fed?'regional':'';
       if(jurisdiction&&choice.jurisdiction&&choice.jurisdiction!==jurisdiction){error(label+': выбранная юрисдикция противоречит отметке статьи.');continue;}
+      if(horizon){
+        if(code==='ДК'){
+          authority(key,label,'Привлечение: LSPD, SAHP и суд.','ДК 7');
+          if(['17','17.1'].includes(hNum))measure(key,label,'Изъятие лицензии на вождение.',true,'ДК '+hNum);
+        }
+        if(code==='АК'){
+          const chapter8=hNum.startsWith('8.');
+          authority(key,label,chapter8?'LSPD/SAHP в пределах территориальной компетенции, прокуратура и суд (не FIB по специальной норме главы 8).':'LSPD/SAHP в своей юрисдикции, FIB по штату, прокуратура и суд; USMS по решению суда, USSS в пределах компетенции с привлечением уполномоченных органов.','АК '+(chapter8?'гл. 8':'2.3'));
+          if(['9.1','9.2'].includes(hNum))authority(key,label,'Штраф взимается сотрудниками прокуратуры; взыскание не тождественно назначению.','АК '+hNum);
+          if(hNum==='6.2')measure(key,label,'Обязательная конфискация веществ.',true,'АК 6.2');
+          if(hNum==='6.11')measure(key,label,'Изъятие поддельных документов.',true,'АК 6.11');
+          if(hNum==='8.1')info(label+': при совместной охоте/рыбалке в одном авто суточные нормы суммируются; ресурсы при незаконном обыске багажника не изымаются.');
+          if(hNum==='8.2')measure(key,label,'При наличии охотничьих ресурсов и лицензии на оружие — полное изъятие ресурсов, аннулирование и изъятие лицензии на оружие.',false,'Закон об охоте, ст. 18');
+        }
+      }
       acc.push({key,label,code,num:String(item.num||''),episodeId:episodeKey(item),tag:metadata,chapter:String(chosen.chapter||''),mode,term,sentence,fine,stars:s,administrative,jurisdiction,choiceJurisdiction:choice.jurisdiction||''});
     }
     out.items=acc;
@@ -452,21 +518,21 @@
       const caps=criminal.custodyCaps;
       if(caps&&prisonUK.length) {
         let venue=options.venue||'';
-        const fed=prisonUK.some(x=>/ФЕДЕРАЛЬН/i.test(x.tag));
-        const reg=prisonUK.filter(x=>/РЕГИОНАЛЬН/i.test(x.tag)).length;
+        const fed=prisonUK.some(x=>x.jurisdiction==='federal');
+        const reg=prisonUK.filter(x=>x.jurisdiction==='regional').length;
         const derived=fed||reg>=caps.regionalCountFederal?'federal':reg===prisonUK.length?'regional':'';
         if (derived) {
           if(venue&&venue!==derived) warn('Место исполнения определено по УК 4.5–4.8; ручное противоречащее значение не применено.');
           venue=derived;
         } else {
-          ask('@global','venue','Место исполнения наказания (неоднозначная отметка юрисдикции)',[{id:'regional',label:'КПЗ (региональное)'},{id:'federal',label:'Федеральная тюрьма'}],venue,true);
+          ask('@global','venue','Место исполнения наказания (неоднозначная отметка юрисдикции)',[{id:'regional',label:'КПЗ (региональное)'},{id:'federal',label:'Федеральная тюрьма'}],venue,ukTerm.max==null||ukTerm.max>caps.regional);
         }
         if(['regional','federal'].includes(venue)) {
           const cap=caps[venue], raw=ukTerm;
           ukTerm=clampRange(ukTerm,cap);
           out.execution={venue,cap,rawMin:raw.min,rawMax:raw.max,min:ukTerm.min,max:ukTerm.max};
           if(raw.max==null||raw.max>cap) info('Срок исполнения ограничен '+cap+' мин; исходный срок приговора сохранён отдельно.');
-        } else {warn('Место исполнения не установлено; реальный срок требует проверки лимита.');}
+        } else if(ukTerm.max!=null&&ukTerm.max<=caps.regional){out.execution={venue:null,cap:null,rawMin:ukTerm.min,rawMax:ukTerm.max,min:ukTerm.min,max:ukTerm.max};} else {warn('Место исполнения не установлено; реальный срок требует проверки лимита.');}
       }
     }
     out.statutorySentence=ukSentence;
@@ -474,6 +540,7 @@
     if(admin.length) setBC('АК',adminTerm,combine(admin.map(x=>x.administrative?null:x.sentence),'sum'),combine(admin.map(x=>x.fine),'sum'),admin.map(x=>x.stars));
     const road=acc.filter(x=>x.code==='ДК'), roadCP=codePolicy(policy,p,id,'ДК');
     if(road.length) {
+      if(horizon&&uniq(road.map(x=>x.num)).length>=3)measure('@global','ДК 10','При нарушении трёх и более статей ДК уполномоченный сотрудник вправе изъять лицензию на вождение; это не обязательная мера.',false,'ДК 10');
       const before=combine(road.map(x=>x.fine),'sum');
       const cap=roadCP.fineCap;
       const after=clampRange(before,cap);
@@ -503,7 +570,14 @@
         out.wantedMin=0;out.wantedMax=0;
         out.wantedSource='fine-only';
       }
-      if(admin.length&&bcs['АК']&&bcs['АК'].fMax>=75000) warn('АК 4.1/5.1: $75 000 — лимит неоплаченных штрафов, не автоматический арест и не общий предел суммирования. Проверьте существующую задолженность и признаки УК 17.7.');
+      const adminFine=combine(['АК','ДК'].filter(code=>bcs[code]?.hasFine).map(code=>range(bcs[code].fMin,bcs[code].fMax)),'sum');
+      if(adminFine){
+        const debt=options.existingFineDebt;
+        numberAsk('@global','existingFineDebt','Существующие неоплаченные административные штрафы (необязательно)',0,null,debt,false);
+        if(debt!=null&&debt!==''&&(!finite(debt)||!Number.isSafeInteger(Number(debt))||Number(debt)<0))error('Некорректная сумма непогашенной задолженности.');
+        const old=finite(debt)&&Number(debt)>=0?Number(debt):0;
+        if(adminFine.max==null||old+adminFine.max>=75000)warn('Конституция / АК 4.1, 5.1: $75 000 — лимит неоплаченных административных штрафов (включая ДК и ЭК), не автоматический арест и не общий предел суммирования. Проверьте долг, намеренный отказ от оплаты и признаки УК 17.7.');
+      }
     }
     // Mirage and New Era execute custody by the confirmed game mechanic:
     // the actual wanted priority is at most five stars, ten minutes per star.

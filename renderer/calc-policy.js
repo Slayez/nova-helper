@@ -195,7 +195,7 @@
   // Direct statutory exceptions requiring fact/actor/quantity selection.
   const articleRules = {
     [horizon]: {
-      'АК#8.1': { quantity: { rate: range(1000), cap: 75000, maxQuantity: null, round: 'manual' },
+      'АК#8.1': { quantity: { rate: range(1000), cap: 75000, maxQuantity: null, minFine:100, round: 'manual' },
         source: refs(horizon, 'АК', '8.1') },
     },
     [mirage]: {
