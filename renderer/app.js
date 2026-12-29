@@ -2505,12 +2505,43 @@ function subUsedSec(key) {
   return subPhaseSec(s);
 }
 
+function subTaskLabels(key) {
+  return {
+    phone:{active:'Идёт звонок',done:'Звонок завершён',start:'Звонок начат'},
+    consult:{active:'Идёт беседа',done:'Беседа завершена',start:'Беседа начата'},
+    boloVideo:{active:'Просмотр видео',done:'Просмотр завершён',start:'Просмотр начат'},
+    immunityTotal:{active:'Абсолютный срок удержания',done:'Удержание завершено',start:'Срок удержания начат'},
+    privateLawyer:{active:'Ожидание прибытия адвоката',done:'Адвокат прибыл',start:'Начато ожидание частного адвоката'},
+  }[key]||{};
+}
+function subTimerDisplay(key,d,s) {
+  const messages=subTaskLabels(key);
+  const limit=fmtClock(d.callSec);
+  const countdown=remain=>remain<0?'+'+fmtClock(-remain):fmtClock(remain);
+  if(s.phase==='idle'){
+    const hint=d.single?(key==='privateLawyer'?'Прибытие после звонка · '+limit:key==='lawyer'||key==='immuneProsecutor'||key==='immuneBoss'?'Прибытие · '+limit:'Лимит · '+limit)
+      :Number.isFinite(d.arriveSec)?'Ответ '+limit+' · прибытие '+fmtClock(d.arriveSec):'Ответ '+limit+' · прибытие без отдельного лимита';
+    return {clock:'',phase:'',hint,over:false};
+  }
+  if(s.phase==='done'){
+    const over=s.lateCall||s.lateFinish;
+    return {clock:fmtClock(subReqSec(s)),phase:messages.done||(d.doneLabel==='Завершить'?'Завершено':d.doneLabel||'Прибыл(а)'),hint:over?'Срок пропущен — проверить правовые последствия.':'Фактическое время',over};
+  }
+  if(s.phase==='call'){
+    const used=subPhaseSec(s),remain=d.callSec-used;
+    return {clock:countdown(remain),phase:messages.active||'Ожидание '+d.callName,hint:remain<0?'Лимит '+limit+' превышен ('+d.art+')':'Лимит '+limit,over:remain<=0};
+  }
+  const used=subUsedSec(key),bounded=Number.isFinite(d.arriveSec),remain=bounded?d.arriveSec-used:null;
+  const hint=!bounded?'Отдельный срок прибытия в '+d.art+' не указан.':remain<0?'Срок '+d.arriveName+' превышен ('+d.art+')':'Лимит '+fmtClock(d.arriveSec)+(d.fromRequest?' с момента запроса':'');
+  return {clock:bounded?countdown(remain):fmtClock(used),phase:'Ожидание '+d.arriveName,hint:(s.lateCall?'Ответ/явка просрочены. ':'')+hint,over:Boolean(s.lateCall||(bounded&&remain<=0))};
+}
+
 function subTimerHtml(key) {
   const d = SUB_DEFS[key];
   if (!d) return '';
   return `<div class="sub-timer" data-sub="${key}">
-    <div class="sub-head"><b>${escHtml(d.title)}</b><span class="sub-art">${escHtml(d.art)}</span><span class="sub-clock">--:--</span></div>
-    <div class="sub-phase">не вызван</div>
+    <div class="sub-head"><b>${escHtml(d.title)}</b><span class="sub-art">${escHtml(d.art)}</span><span class="sub-clock" hidden></span></div>
+    <div class="sub-phase" hidden></div>
     <div class="sub-actions">
       <button class="ghost small" data-sub-act="start" data-sub="${key}" type="button" title="Запустить: ${escHtml(d.title)}">${escHtml(d.startLabel || 'Вызов')}</button>
       <button class="ghost small" data-sub-act="accept" data-sub="${key}" type="button" title="Зафиксировать ответ / явку" hidden>${escHtml(d.acceptLabel || 'Приняли вызов')}</button>
@@ -2530,36 +2561,11 @@ function updateSubTimers() {
     const clock = w.querySelector('.sub-clock');
     const phaseEl = w.querySelector('.sub-phase');
     const hint = w.querySelector('.sub-hint');
-    let over = false;
-    if (s.phase === 'idle') {
-      clock.textContent = '--:--';
-      phaseEl.textContent = 'не вызван';
-      hint.textContent = '';
-    } else if (s.phase === 'done') {
-      clock.textContent = fmtClock(subReqSec(s));
-      phaseEl.textContent = d.doneLabel || 'прибыл(а)';
-      over = s.lateCall || s.lateFinish;
-      hint.textContent = (over ? 'Срок пропущен — проверить правовые последствия. ' : '') + `Всего ${fmtClock(subReqSec(s))}`;
-    } else if (s.phase === 'call') {
-      const used = subPhaseSec(s);
-      const remain = d.callSec - used;
-      over = remain <= 0;
-      clock.textContent = fmtClock(used);
-      phaseEl.textContent = `ожидание ${d.callName}`;
-      hint.textContent = remain >= 0 ? `осталось ${fmtClock(remain)} из ${fmtClock(d.callSec)}` : `нет ответа дольше ${fmtClock(d.callSec)} — лимит (${d.art}) превышен`;
-    } else {
-      const used = subUsedSec(key);
-      const bounded = Number.isFinite(d.arriveSec);
-      const remain = bounded ? d.arriveSec - used : null;
-      over = s.lateCall || (bounded && remain <= 0);
-      clock.textContent = fmtClock(used);
-      phaseEl.textContent = `ожидание ${d.arriveName}`;
-      const limitHint = !bounded ? `Отдельный срок прибытия в ${d.art} не указан.`
-        : remain >= 0 ? (d.fromRequest ? `осталось ${fmtClock(remain)} из ${fmtClock(d.arriveSec)} с момента запроса` : `осталось ${fmtClock(remain)} из ${fmtClock(d.arriveSec)}`)
-          : `срок ${d.arriveName} превышен (${d.art})`;
-      hint.textContent = (s.lateCall ? 'Ответ/явка были просрочены. ' : '') + limitHint;
-    }
-    w.classList.toggle('over', over);
+    const display=subTimerDisplay(key,d,s);
+    clock.textContent=display.clock;clock.hidden=!display.clock;
+    phaseEl.textContent=display.phase;phaseEl.hidden=!display.phase;
+    hint.textContent=display.hint;hint.hidden=!display.hint;
+    w.classList.toggle('over', display.over);
     const btn = (act) => w.querySelector(`[data-sub-act="${act}"]`);
     const bStart = btn('start');
     const bAccept = btn('accept');
@@ -2615,7 +2621,7 @@ function subAction(key, act, actionTime = Date.now()) {
     ns.reqT0 = now;
     ns.firstReqTs = now;
     ensureSubTicker();
-    toast(`Вызов: ${d.title.toLowerCase()} (${d.art})`);
+    toast(`${subTaskLabels(key).start || `Вызов: ${d.title.toLowerCase()}`} (${d.art})`);
   } else if (act === 'accept' && s.phase === 'call' && !d.single) {
     s.lateCall = subPhaseSec(s) > d.callSec;
     s.reqBank = subReqSec(s);
@@ -2630,7 +2636,7 @@ function subAction(key, act, actionTime = Date.now()) {
     s.bank = subPhaseSec(s);
     s.reqBank = subReqSec(s);
     s.phase = 'done';
-    toast(`${d.title}: ${d.doneLabel || 'прибыл(а)'} за ${fmtClock(s.reqBank)} (${d.art})`);
+    toast(`${subTaskLabels(key).done || `${d.title}: ${d.doneLabel==='Завершить'?'Завершено':d.doneLabel || 'прибыл(а)'}`} · ${fmtClock(s.reqBank)} (${d.art})`);
   } else if (act === 'reset') {
     subs[key] = newSub();
   }

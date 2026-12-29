@@ -176,3 +176,27 @@ test('RMRP independent СК/прокуратура/руководство 5+10, 
   assert.equal(h.run('subs.fsb.lateFinish'),false);assert.equal(h.run('subs.investigator.firedArrive'),false);
   assert.equal(h.run('timerRunning'),true);assert.equal(h.run('timerElapsed()'),599);
 });
+
+test('subtimer idle cards show only limits and no fictitious call status',()=>{
+  const h=clockHarness('nova-newera');
+  for(const key of ['lawyer','privateLawyer','prosecutor','boss','phone','consult','boloVideo']){
+    const d=h.get('subTimerDisplay('+JSON.stringify(key)+',SUB_DEFS['+JSON.stringify(key)+'],subs['+JSON.stringify(key)+'])');
+    assert.equal(d.phase,'');assert.equal(d.clock,'');assert.ok(d.hint);
+  }
+  h.run('renderTimer()');assert.doesNotMatch(h.nodes.timerBody.innerHTML,/не вызван/);
+});
+test('subtimer displays true countdown, task-specific activity and meaningful completion',()=>{
+  const h=clockHarness('nova-newera');
+  h.run('subAction("lawyer","start"); subAction("phone","start"); subAction("consult","start"); subAction("boloVideo","start")');
+  h.advance(30);
+  assert.equal(h.get('subTimerDisplay("lawyer",SUB_DEFS.lawyer,subs.lawyer)').clock,'02:30');
+  assert.equal(h.get('subTimerDisplay("phone",SUB_DEFS.phone,subs.phone)').phase,'Идёт звонок');
+  assert.equal(h.get('subTimerDisplay("consult",SUB_DEFS.consult,subs.consult)').phase,'Идёт беседа');
+  assert.equal(h.get('subTimerDisplay("boloVideo",SUB_DEFS.boloVideo,subs.boloVideo)').phase,'Просмотр видео');
+  h.run('subAction("lawyer","accept"); subAction("phone","arrive")');h.advance(1);
+  assert.equal(h.get('subTimerDisplay("lawyer",SUB_DEFS.lawyer,subs.lawyer)').clock,'09:59');
+  assert.equal(h.get('subTimerDisplay("phone",SUB_DEFS.phone,subs.phone)').phase,'Звонок завершён');
+  h.advance(600);
+  const late=h.get('subTimerDisplay("lawyer",SUB_DEFS.lawyer,subs.lawyer)');
+  assert.equal(late.clock,'+00:01');assert.equal(late.over,true);
+});
