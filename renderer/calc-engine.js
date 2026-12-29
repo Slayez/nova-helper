@@ -96,7 +96,15 @@
       return range(r.min, null, 'min');
     return r;
   }
-  function getKey(item, index) { return String(item.id || (item.docId ? item.docId + '#' + (item.articleId || item.num) : item.num || index)); }
+  function episodeKey(item) {
+    const id=String(item?.episodeId ?? '').trim();
+    return id==='1' ? '' : id;
+  }
+  function getKey(item, index) {
+    const base=String(item.id || (item.docId ? item.docId + '#' + (item.articleId || item.num) : item.num || index));
+    const episode=episodeKey(item);
+    return episode ? base+'@episode:'+encodeURIComponent(episode) : base;
+  }
   // Confirmed Nova RP game rule: 10 real minutes correspond to one wanted star.
   // Preserve unknown bounds rather than displaying an invented zero.
   function wantedStarsFromMinutes(minutes) {
@@ -107,7 +115,7 @@
     return { factor:1, termMin:0, termMax:0, hasTerm:false, sentMin:0, sentMax:0, hasSentence:false,
       fineMin:0, fineMax:0, hasFine:false, maxStars:0, banYears:0, banDays:0, wantedMin:null, wantedMax:null, wantedSource:null, wantedExecutionMin:null, wantedExecutionMax:null, byCode:{},
       warnings:[], errors:[], info:[], alternatives:[], unresolved:[], complete:true,
-      items:[], execution:null, compensation:[], statutorySentence:null };
+      items:[], acceptedKeys:[], excludedItems:[], additionalMeasures:[], authorities:[], execution:null, compensation:[], statutorySentence:null };
   }
   function resolvePolicy(policy, id) {
     if (policy && typeof policy.getPolicy === 'function') return policy.getPolicy(id);
@@ -135,7 +143,7 @@
     const criminal=p.criminal || {};
     const choiceMap=options.itemChoices || {};
     const acc=[];
-    const seen=new Set(), sharedSanctions=new Set();
+    const seen=new Set(), sharedSanctions=new Set(), selected=new Map();
     const actor=options.actor || '';
     for(const [field,allowed] of Object.entries({actor:['court','prosecutor','officer'],aggregation:['absorb','full','partial'],sameJurisdiction:['yes','no'],newDuringDetention:['yes','no'],reasonConfirmed:['yes','no'],venue:['regional','federal'],adminAggravating:['yes','no']}))if(options[field]!=null&&options[field]!==''&&!allowed.includes(options[field]))error('Недопустимое значение настройки: '+field+'.');
     if (flags.rec || Object.values(flags.mit || {}).some(Boolean))
@@ -143,13 +151,21 @@
     for (const [index,item] of (Array.isArray(items)?items:[]).entries()) {
       if (!item || item.docType==='rules') continue;
       const code=normalizeCode(item.code), key=getKey(item,index), label=code+' '+String(item.num || '');
+      if (!selected.has(key)) selected.set(key,{key,label,reason:''});
       const cp=codePolicy(policy,p,id,code);
       const ap=policy&&typeof policy.getArticlePolicy==='function'?policy.getArticlePolicy(id,code,item.num)||{}:{};
       if (!['УК','АК','ДК'].includes(code)) { warn(label+': не самостоятельная санкция; исключено из расчёта.'); continue; }
       if (seen.has(key)) { warn(label+': повторно не учитывается как один и тот же эпизод.'); continue; }
       seen.add(key);
       if(ap.eligible===false){warn(label+': '+(ap.reason||'общая норма, исключена из расчёта.'));continue;}
-      if(Array.isArray(ap.sharedSanction)&&ap.sharedSanction.length){const group=code+':'+ap.sharedSanction.join(',');if(sharedSanctions.has(group)){info(label+': общий штраф уже учтён по связанной статье ('+ap.sharedSanction.join(', ')+').');continue;}sharedSanctions.add(group);}
+      if(Array.isArray(ap.sharedSanction)&&ap.sharedSanction.length) {
+        const group=JSON.stringify([code,ap.sharedSanction,episodeKey(item)]);
+        if(sharedSanctions.has(group)){
+          info(label+': общий штраф уже учтён по связанной статье в том же эпизоде ('+ap.sharedSanction.join(', ')+').');
+          out.acceptedKeys.push(key);continue;
+        }
+        sharedSanctions.add(group);
+      }
       const choice={...(item.choice || {}),...(choiceMap[key] || choiceMap[String(item.docId)+'#'+String(item.num)] || {})};
       const invalid=Object.entries({mode:['custody','fine','both','other','compensation'],stage:['completed','attempt','preparation'],recurrence:['first','repeat'],specialDoubling:['yes','no'],adminAggravating:['yes','no'],refusedWarning:['yes','no'],conditionConfirmed:['yes','no'],additionalCustody:['yes','no'],jurisdiction:['regional','federal']}).find(([field,allowed])=>choice[field]!=null&&choice[field]!==''&&!allowed.includes(choice[field]));
       if(invalid){error(label+': недопустимое значение выбора '+invalid[0]+'.');continue;}
@@ -298,7 +314,7 @@
         fine=replacementFine;
       }
       if (mode==='other'||mode==='compensation') {
-        if (mode==='compensation'||otherAlternative) info(label+': выбрана качественная мера; денежный штраф и срок не начислены.');
+        if (mode==='compensation'||otherAlternative) {info(label+': выбрана качественная мера; денежный штраф и срок не начислены.');out.acceptedKeys.push(key);}
         else warn(label+': достоверная числовая санкция не распознана, проверьте текст статьи.');
         if (!(mode==='compensation'||otherAlternative)) out.unresolved.push(key+':sanction');
         continue;
@@ -368,7 +384,7 @@
       const fed=/ФЕДЕРАЛЬН/i.test(metadata),reg=/РЕГИОНАЛЬН/i.test(metadata);
       const jurisdiction=fed&&!reg?'federal':reg&&!fed?'regional':'';
       if(jurisdiction&&choice.jurisdiction&&choice.jurisdiction!==jurisdiction){error(label+': выбранная юрисдикция противоречит отметке статьи.');continue;}
-      acc.push({key,label,code,num:String(item.num||''),tag:metadata,chapter:String(chosen.chapter||''),mode,term,sentence,fine,stars:s,administrative,jurisdiction,choiceJurisdiction:choice.jurisdiction||''});
+      acc.push({key,label,code,num:String(item.num||''),episodeId:episodeKey(item),tag:metadata,chapter:String(chosen.chapter||''),mode,term,sentence,fine,stars:s,administrative,jurisdiction,choiceJurisdiction:choice.jurisdiction||''});
     }
     out.items=acc;
     const uk=acc.filter(x=>x.code==='УК');
@@ -539,6 +555,14 @@
     if(Array.isArray(p.warnings)) for(const w of p.warnings) if(typeof w==='string') warn(w);
     out.warnings=uniq(out.warnings);out.errors=uniq(out.errors);out.info=uniq(out.info);out.unresolved=uniq(out.unresolved);
     const altKeys=new Set();out.alternatives=out.alternatives.filter(a=>{let k=a.key+':'+a.field;if(altKeys.has(k))return false;altKeys.add(k);return true;});
+    out.acceptedKeys=uniq([...out.acceptedKeys,...acc.map(x=>x.key)]);
+    const accepted=new Set(out.acceptedKeys);
+    out.excludedItems=[...selected.values()].filter(x=>!accepted.has(x.key)).map(x=>({
+      ...x,
+      reason:out.errors.concat(out.warnings).find(msg=>msg.startsWith(x.label+':')) || 'Нет подтверждённой применимой санкции или не заполнены обязательные условия.'
+    }));
+    if(selected.size&&!accepted.size&&!out.errors.length&&!out.unresolved.length)
+      error('Нет подтверждённых самостоятельных статей для расчёта и протокола.');
     out.complete=!out.errors.length&&!out.unresolved.length;
     out.sources=uniq(acc.map(x=>x.code)).flatMap(code=>codePolicy(policy,p,id,code).source||[]);
     return out;

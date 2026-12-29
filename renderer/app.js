@@ -1363,6 +1363,7 @@ async function revalidateCalcState() {
         continue;
       }
       const fresh = entryFromArticle(doc, matches[0]);
+      if (old.docType !== 'rules' && episodeOf(old)) fresh.episodeId = episodeOf(old);
       fresh.duplicateNum = all.filter(a => String(a.num) === String(fresh.num)).length > 1;
       const key = calcKeyOf(fresh);
       if (next.some(e => calcKeyOf(e) === key)) continue;
@@ -1435,11 +1436,45 @@ function adminCmdDef(cmd = adminState.cmd) {
   const defs = adminCmdDefs();
   return defs.find(c => c.id === cmd) || defs[0];
 }
-function calcKeyOf(e) {
+function calcBaseKey(e) {
   return String(e.id || articleKey(e.docId, e.articleId || e.num));
 }
+function episodeOf(e) {
+  const id=String(e?.episodeId ?? '').trim();
+  return id==='1' ? '' : id;
+}
+function calcKeyOf(e) {
+  const episode=episodeOf(e);
+  return calcBaseKey(e)+(episode ? '@episode:'+encodeURIComponent(episode) : '');
+}
 function inCalc(docId, articleId) {
-  return calcItems.some(e => calcKeyOf(e) === articleKey(docId, articleId));
+  return calcItems.some(e => calcBaseKey(e) === articleKey(docId, articleId));
+}
+function nextEpisodeId() {
+  const ids=calcItems.map(e=>Number(episodeOf(e))).filter(n=>Number.isSafeInteger(n)&&n>=2);
+  return String(Math.max(1,...ids)+1);
+}
+function modifyEpisode(i, requested, duplicate=false) {
+  if (calcVerifying || !calcVerified) { toast('Сначала подтвердите актуальность статей'); return; }
+  const old=calcItems[i];
+  if (!old || old.docType==='rules') return;
+  const target=requested==='@new' ? nextEpisodeId() : String(requested||'');
+  if (target && !/^[2-9]$|^[1-9][0-9]+$/.test(target)) return;
+  const entry={...old};
+  if(target) entry.episodeId=target; else delete entry.episodeId;
+  const key=calcKeyOf(entry),oldKey=calcKeyOf(old);
+  if (!duplicate && key===oldKey) return;
+  if(calcItems.some((e,j)=>(duplicate||j!==i)&&calcKeyOf(e)===key)) {toast('Эта статья уже есть в этом эпизоде'); renderCalc(); return;}
+  if(duplicate) {
+    calcItems.splice(i+1,0,entry);
+    // A new genuine episode may have different conditions; do not copy facts.
+  } else {
+    calcItems[i]=entry;
+    if(calcOptions.itemChoices[oldKey]) calcOptions.itemChoices[key]=calcOptions.itemChoices[oldKey];
+    delete calcOptions.itemChoices[oldKey];
+  }
+  delete calcOptions.wantedMinutes;
+  saveCalc();saveCalcOptions();refreshCalcIfOpen();
 }
 
 function fmtMoney(n) {
@@ -1492,12 +1527,13 @@ function protocolItem(e) {
   return String(e.num) + (part ? ' (' + (part.label || part.id) + ')' : '') + (e.duplicateNum && e.chapter ? ' [' + e.chapter + ']' : '');
 }
 
-function protocolLine() {
-  if (!calcItems.length) return '';
+function protocolLine(totals=calcTotals()) {
+  const accepted=new Set(Array.isArray(totals?.acceptedKeys) ? totals.acceptedKeys : []);
+  if (!accepted.size || !totals?.complete || totals.authorized===false || totals.provisional) return '';
+  const eligibleItems=calcItems.filter(e=>e.docType!=='rules'&&accepted.has(calcKeyOf(e)));
   const codeOrder = ['УК', 'ДК', 'АК', 'УПК'];
   const codes = [];
-  for (const e of calcItems) {
-    if (e.docType === 'rules') continue;
+  for (const e of eligibleItems) {
     const c = e.code || 'УК';
     if (!codes.includes(c)) codes.push(c);
   }
@@ -1508,7 +1544,7 @@ function protocolLine() {
   });
   const lines = [];
   for (const code of codes) {
-    const items = calcItems.filter((e) => (e.code || 'УК') === code && e.docType !== 'rules');
+    const items = eligibleItems.filter((e) => (e.code || 'УК') === code);
     if (!items.length) continue;
     lines.push(items.map(protocolItem).join(' ') + ' ' + code);
   }
@@ -1698,7 +1734,7 @@ function updateCalcBadge() {
   const btn = $('calcBtn');
   if (btn) btn.classList.toggle('has-items', calcItems.length > 0);
   document.querySelectorAll('[data-calc-key]').forEach((el) => {
-    const on = calcItems.some((e) => calcKeyOf(e) === el.dataset.calcKey);
+    const on = calcItems.some((e) => calcBaseKey(e) === el.dataset.calcKey);
     el.textContent = on ? '✓' : '+';
     el.classList.toggle('in', on);
   });
@@ -1713,12 +1749,14 @@ function updateCalcBadge() {
 async function toggleCalc(entry) {
   if (calcVerifying) { toast('Дождитесь проверки статей'); return; }
   const key = calcKeyOf(entry);
-  const i = calcItems.findIndex(e => calcKeyOf(e) === key);
+  let i = calcItems.findIndex(e => calcKeyOf(e) === key);
+  if(i<0 && !episodeOf(entry)) i=calcItems.findIndex(e=>calcBaseKey(e)===calcBaseKey(entry));
   if (i >= 0) {
+    const removedKey=calcKeyOf(calcItems[i]);
     calcItems.splice(i, 1);
     if (entry.docType !== 'rules') delete calcOptions.wantedMinutes;
-    delete calcOptions.itemChoices[key];
-    for (const map of Object.values(calcOptions.adminChoices || {})) if (map) delete map[key];
+    delete calcOptions.itemChoices[removedKey];
+    for (const map of Object.values(calcOptions.adminChoices || {})) if (map) delete map[removedKey];
     if (entry.docType === 'rules') { adminState.term = ''; saveAdmin(); }
     toast(`Ст. ${entry.num} убрана из калькулятора`);
   } else {
@@ -1905,7 +1943,7 @@ function renderCalcPunish(body) {
     (previousOrder.get(choiceId(a.key,a.field)) ?? previousOrder.size) -
     (previousOrder.get(choiceId(b.key,b.field)) ?? previousOrder.size)
   ).map(optionHtml).join('');
-  const protocol = protocolLine();
+  const protocol = protocolLine(t);
   const arithmetic = serverId() === 'nova-newera' && lawIdx.filter(({e})=>e.code==='УК').length > 1;
   const totalHeading = t.provisional ? 'Предварительный итог · политика требует перепроверки' : arithmetic ? 'Арифметический ориентир · не общий предел' : 'Итог';
   // Policy-wide educational notes are available on demand. Keep per-article warnings,
@@ -3364,10 +3402,10 @@ $('calcCopy')?.addEventListener('click', async () => {
     if (v.ok && await copyText(v.command)) toast('Команда скопирована');
     return;
   }
-  const line = protocolLine();
   if (mode !== 'laws') return;
   const t = calcTotals();
-  if (!t.complete || t.provisional || !line) { toast('Сначала уточните условия и актуальность политики'); return; }
+  const line = protocolLine(t);
+  if (!t.complete || t.provisional || t.authorized===false || !line) { toast('Сначала уточните условия и актуальность политики'); return; }
   if (await copyText(line)) toast('Строка для протокола скопирована');
 });
 $('calcTabPunish')?.addEventListener('click', () => {
@@ -3410,6 +3448,8 @@ $('calcBody')?.addEventListener('click', async (e) => {
     if (entry) await openArticle(entry.docId, entry.articleId || entry.num);
     return;
   }
+  const dup = e.target.closest('[data-calc-duplicate]');
+  if (dup) { modifyEpisode(Number(dup.dataset.calcDuplicate),'@new',true); return; }
   const rem = e.target.closest('[data-calc-remove]');
   if (rem) {
     const entry = calcItems[Number(rem.dataset.calcRemove)];
@@ -3438,6 +3478,8 @@ $('calcBody')?.addEventListener('click', async (e) => {
   }
 });
 $('calcBody')?.addEventListener('change', (e) => {
+  const episode = e.target.closest('[data-calc-episode]');
+  if (episode) {modifyEpisode(Number(episode.dataset.calcEpisode),episode.value); return;}
   const adm = e.target.closest('[data-admin]');
   if (adm) {
     const key = adm.dataset.admin;
