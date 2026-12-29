@@ -1833,11 +1833,13 @@ function calcItemRow({ e, i }, totals = null) {
   const key = calcKeyOf(e);
   const selectedPart = (e.parts || []).find(p=>String(p.id) === String(calcOptions.itemChoices[key]?.partId));
   const shown = selectedPart || e;
-  const raw = (shown.punishments || []).join('; ') || shown.punishment || '';
-  const detailChips = penChips({...shown, code:e.code, docType:e.docType, tag:shown.tag || e.tag, wantedPenaltyText:raw, punishments:[], punishment:raw ? '' : shown.punishment});
+  const roadSpeed=serverId()==='nova-sa'&&e.code==='ДК'&&e.num==='43';
+  const applied=(totals?.items||[]).find(x=>x.key===key);
+  const raw = roadSpeed?'Три категории превышения; сумма зависит от установленного диапазона.':(shown.punishments || []).join('; ') || shown.punishment || '';
+  const detailChips = roadSpeed ? (applied?.fine ? `<span class="pen-badge">${escHtml(formatBounds(applied.fine.min,applied.fine.max,fmtMoney))}</span>` : '') : penChips({...shown, code:e.code, docType:e.docType, tag:shown.tag || e.tag, wantedPenaltyText:raw, punishments:[], punishment:raw ? '' : shown.punishment});
   const title = e.title || raw || 'Статья';
   const excluded = (totals?.excludedItems || []).find(x=>String(x.key)===key);
-  const pendingExcluded = excluded && totals?.complete!==true && (totals?.unresolved||[]).some(k=>String(k).startsWith(key+':'));
+  const pendingExcluded = excluded && totals?.complete!==true && (totals?.unresolved||[]).some(k=>String(k).startsWith(key+':')||String(k).startsWith('@global:'));
   const episodeIds = [...new Set(calcLawIdx().map(({e})=>String(e.episodeId || '')).filter(Boolean))];
   const episodeNum = String(e.episodeId || '');
   const episodeOpts = episodeIds.map(id=>`<option value="${escHtml(id)}"${String(e.episodeId || '')===id?' selected':''}>Эпизод ${escHtml(id)}</option>`).join('');
@@ -1849,7 +1851,7 @@ function calcItemRow({ e, i }, totals = null) {
       ${excluded ? `<div class="calc-item-exclusion"><b>${pendingExcluded?'Пока не учтено':'Не учитывается'}</b> · ${escHtml(String(excluded.reason || excluded.label || 'Исключено из расчёта'))}</div>` : ''}
       ${e.duplicateNum && e.chapter ? `<div class="calc-item-context">${escHtml(e.chapter)}</div>` : ''}
       ${selectedPart ? `<div class="calc-item-context">${escHtml(selectedPart.label || selectedPart.id)}</div>` : ''}
-      <div class="calc-item-sub">${raw ? `<span class="calc-raw" title="${escHtml(raw)}">${escHtml(clipLine(raw,120))}</span>` : ''}${detailChips}</div>
+      <div class="calc-item-sub">${raw ? `<span class="calc-raw" title="${escHtml(raw)}">${escHtml(clipLine(raw,120))}</span>` : ''} ${excluded?'':detailChips}</div>
     </div>
     <div class="calc-item-actions">
       ${e.docType!=='rules' ? `<details class="calc-episode-edit" data-episode-edit="${i}"><summary title="Эпизоды и повторное добавление" aria-label="Эпизоды и повторное добавление">⋯</summary><div class="calc-episode-actions"><label>Эпизод<select data-calc-episode="${i}" aria-label="Эпизод статьи ${escHtml(e.num)}"><option value="">Один эпизод (по умолчанию)</option>${episodeOpts}<option value="@new">Новый эпизод</option></select></label><button type="button" class="ghost small" data-calc-duplicate="${i}" title="Добавить эту статью как другой эпизод">+ Другой эпизод</button></div></details>` : ''}
@@ -1939,7 +1941,7 @@ function renderCalcPunish(body) {
         totals.push(total('Срок по приговору',escHtml(sentence),'', 'calc-total-time','data-calc-metric="sentence"'));
       }
     }
-    if (t.hasFine) totals.push(total('Штраф',escHtml(formatBounds(t.fineMin,t.fineMax,fmtMoney)),'','calc-total-fine','data-calc-metric="fine"'));
+    if (t.hasFine) totals.push(total('Штраф',escHtml(formatBounds(t.fineMin,t.fineMax,fmtMoney)),escHtml(({medicalOrganization:'Плательщик: медорганизация',governmentOrganization:'Плательщик: госорганизация'})[t.finePayer]||''),'calc-total-fine','data-calc-metric="fine"'));
     if (stars) {
       if (banMode && Number.isFinite(t.banYears)) {
         totals.push(total('Запрет на госслужбу',escHtml(t.banYears+' лет'),`Категория ${stars}★${t.banDays ? ' · '+t.banDays+' дн.' : ''}`,'calc-total-ban','data-calc-metric="ban"'));
@@ -1982,8 +1984,8 @@ function renderCalcPunish(body) {
   const authorityText = typeof authorityStatus==='string'?authorityStatus:authorityStatus?.label || authorityStatus?.status || '';
   const authorityRows = Array.isArray(t.authorities) ? t.authorities : [];
   const authorityDescriptions=[...new Set(authorityRows.map(x=>typeof x==='string'?x:(x.text||x.reason||x.label||'')).filter(Boolean))];
-  const authorityHtml = authorityText || authorityDescriptions.length ? `<details class="calc-authority calc-authority-details"${t.authorized===false?' open':''}><summary><b>Полномочия</b>${authorityText?`<span class="calc-authority-badge ${['denied','blocked'].includes(authorityText)?'denied':''}">${escHtml(({denied:'Исполнение недоступно',blocked:'Исполнение недоступно',allowed:'Подтверждены',notChecked:'Не проверены',unknown:'Требуется проверка',conditional:'Зависят от условий',transfer:'Передача дела'})[authorityText]||authorityText)}</span>`:''}</summary>${authorityDescriptions.map(x=>`<p>${escHtml(x)}</p>`).join('')}</details>` : '';
-  const contextHtml = choiceFields ? `<details class="calc-choice-panel calc-case-context"${pendingChoices.length||contextWasOpen?' open':''}${pendingChoices.length?' data-required-context':''}><summary><b>${pendingChoices.length?'Уточните условия':'Дополнительные условия'}</b><span class="${pendingChoices.length?'choice-needed':'choice-count'}">${pendingChoices.length?'Обязательно: '+pendingChoices.length:choices.length+' параметров'}</span></summary><p class="calc-context-note">Базовый вариант не подтверждает факты дела. Нажмите параметр, чтобы изменить.</p><div class="calc-choice-grid">${choiceFields}</div></details>` : '';
+  const authorityHtml = authorityText || authorityDescriptions.length ? `<details class="calc-authority calc-authority-details"${t.authorized===false?' open':''}><summary><b>Полномочия</b>${authorityText?`<span class="calc-authority-badge ${['denied','blocked'].includes(authorityText)?'denied':''}">${escHtml(({denied:'Исполнение недоступно',blocked:'Исполнение недоступно',allowed:'Подтверждены',authorized:'Подтверждены',notChecked:'Не проверены',unknown:'Требуется проверка',pending:'Требуется проверка',conditional:'Зависят от условий',transfer:'Передача дела',transferRequired:'Передача дела'})[authorityText]||authorityText)}</span>`:''}</summary>${authorityDescriptions.map(x=>`<p>${escHtml(x)}</p>`).join('')}</details>` : '';
+  const contextHtml = choiceFields ? `<details class="calc-choice-panel calc-case-context"${pendingChoices.length||contextWasOpen?' open':''}${pendingChoices.length?' data-required-context':''}><summary><b>${pendingChoices.length?'Уточните условия':'Дополнительные условия'}</b><span class="${pendingChoices.length?'choice-needed':'choice-count'}">${pendingChoices.length?'Обязательно: '+pendingChoices.length:choices.length+' '+plural(choices.length,'параметр','параметра','параметров')}</span></summary><p class="calc-context-note">Базовый вариант не подтверждает факты дела. Нажмите параметр, чтобы изменить.</p><div class="calc-choice-grid">${choiceFields}</div></details>` : '';
   const manualHtml = manualRows ? `<section class="calc-manual"><div class="calc-section-heading"><h2>Ручная проверка</h2><span class="choice-needed">${manualKeys.length}</span></div>${manualRows}</section>` : '';
   const protocol = protocolLine(t);
   const arithmetic = serverId() === 'nova-newera' && lawIdx.filter(({e})=>e.code==='УК').length > 1;
@@ -1995,8 +1997,8 @@ function renderCalcPunish(body) {
   const actionableWarnings = warnings.filter(w=>!policyWarnings.has(w) && !(arithmetic && /^УК New Era 1\.3 устанавливает/.test(w)));
   const backgroundWarnings = warnings.filter(w=>!actionableWarnings.includes(w));
   const information = Array.isArray(t.info) ? [...new Set(t.info)] : [];
-  const compensation = (Array.isArray(t.compensation) ? t.compensation : []).map(c=>[c.label,c.text].filter(Boolean).join(': '));
-  const urgent = feedbackList([...new Set([...(t.errors||[]),...(t.authorityErrors||[])])],'calc-feedback-error','Расчёт недоступен')
+  const compensation = (Array.isArray(t.compensation) ? t.compensation : []).map(c=>[c.label,c.text,(c.min!=null||c.max!=null)?formatBounds(c.min,c.max,fmtMoney):''].filter(Boolean).join(': '));
+  const urgent = feedbackList(t.errors,'calc-feedback-error','Расчёт недоступен') + feedbackList(t.authorityErrors,'calc-feedback-error','Назначение наказания не подтверждено')
     + feedbackList(actionableWarnings,'calc-feedback-warn','Проверьте условия')
     + feedbackList(compensation,'calc-feedback-info','Возмещение отдельно от штрафа');
   const background = [...backgroundWarnings,...information.filter(x=>!backgroundWarnings.includes(x))];
