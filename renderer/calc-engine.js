@@ -673,19 +673,6 @@
       if(mirage&&code==='УК'&&sentence&&choice.sentenceYears!=null&&choice.sentenceYears!==''){
         const y=Number(choice.sentenceYears);if(!Number.isInteger(y)||y<1||y*12<sentence.min||y*12>sentence.max){error(label+': назначенный срок должен быть в полных годах в пределах санкции.');continue;}sentence=range(y*12,y*12);
       }
-      if (id==='rmrp'&&code==='АК'&&fine&&/глава\s+(?:IX|9)(?=\W|$)/i.test(String(chosen.chapter||item.chapter||''))) {
-        const double=choice.specialDoubling||'no';
-        ask(key,'specialDoubling',label+': госслужащий, глава IX КоАП 4.7',[{id:'no',label:'Нет'},{id:'yes',label:'Да, госслужащий'}],double,false);
-        if(double==='yes') fine=scale(fine,2);
-      } else if (choice.specialDoubling==='yes') {error(label+': удвоение применяется только к штрафу госслужащего по главе IX КоАП RMRP.');continue;}
-      if (id==='rmrp'&&code==='АК') {
-        const ag=choice.adminAggravating||options.adminAggravating||'no';
-        ask(key,'adminAggravating',label+': отягчающие обстоятельства (КоАП 4.6.2)',[{id:'no',label:'Нет'},{id:'yes',label:'Установлены'}],ag,false);
-        if(ag==='yes') {
-          if(fine&&fine.max!=null) fine=range(fine.max,fine.max);
-          if(term&&term.max!=null) term=range(term.max,term.max);
-        }
-      }
       if(mirage&&fine&&code==='АК'&&choice.exceptionalMitigation==='yes'){
         ask('@global','actor','Кто назначает исключительное смягчение?', [{id:'court',label:'Суд'}],actor,true);
         ask(key,'reasonedMitigation',label+': суд мотивировал исключительные обстоятельства?', [{id:'yes',label:'Да'},{id:'no',label:'Нет'}],choice.reasonedMitigation,true);
