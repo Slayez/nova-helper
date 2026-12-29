@@ -1961,3 +1961,31 @@ mark.find-current {
 .law-notes-body ul { margin: 0; padding-left: 18px; }
 .law-notes-body p { margin: 0 0 4px; }
 
+
+/* Calculation verification, exact choices and unresolved legal conditions. */
+.calc-feedback {
+  border: 1px solid rgba(139, 108, 255, .26);
+  background: rgba(139, 108, 255, .075);
+  border-radius: 9px; padding: 9px 12px;
+  font-size: 12px; line-height: 1.5; color: var(--text);
+  margin: 0 0 10px; overflow-wrap: anywhere;
+}
+.calc-feedback ul { margin: 5px 0 2px; padding-left: 18px; }
+.calc-feedback p { margin: 3px 0 6px; }
+.calc-feedback-warn { border-color: rgba(255, 207, 110, .40); background: rgba(255, 207, 110, .08); color: #f3dfaa; }
+.calc-feedback-error { border-color: rgba(255, 92, 119, .45); background: rgba(255, 70, 92, .08); color: #ffcad3; }
+.calc-feedback-info { color: var(--muted); }
+.calc-choice-panel { padding: 11px 12px; border: 1px solid rgba(139,108,255,.32); border-radius: 10px; background: rgba(139,108,255,.055); margin-bottom: 12px; }
+.calc-choice-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,230px),1fr)); gap: 10px; }
+.calc-choice { display: flex; flex-direction: column; min-width: 0; gap: 5px; font-size: 12px; color: var(--text); line-height: 1.4; }
+.calc-choice select, .calc-choice input { width: 100%; min-width: 0; color: var(--text); background: #15161f; border: 1px solid rgba(255,255,255,.18); border-radius: 7px; padding: 7px 8px; font: inherit; }
+.calc-choice input:invalid { border-color: #ff8e9c; }
+.calc-item-context { color: var(--muted); font-size: 11px; margin-top: 3px; overflow-wrap: anywhere; }
+.calc-item .law-parts { margin: 6px 0 0; }
+.admin-range-details { margin-bottom: 10px; border: 1px solid rgba(255,255,255,.12); border-radius: 8px; padding: 8px 10px; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.admin-range-details summary { cursor: pointer; font-weight: 700; color: var(--text); }
+.admin-range-row { border-top: 1px solid rgba(255,255,255,.09); margin-top: 7px; padding-top: 7px; overflow-wrap: anywhere; }
+.admin-range-row ul { margin: 2px 0 2px; padding-left: 17px; }
+.calc-actions button:disabled, #calcCopy:disabled, .term-card:disabled { opacity: .45; cursor: not-allowed; }
+
+.calc-source-btn { margin-top: 6px; font-size: 11px; }

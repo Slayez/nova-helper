@@ -823,6 +823,7 @@ async function updateLaws() {
     const state = await api.getState();
     DOCS = state.docs || DOCS;
     INFO = state.info || INFO;
+    await revalidateCalcState();
     setStatus();
     if (res.upToDate) {
       toast('Законка уже актуальна');
@@ -845,6 +846,7 @@ if (api.onLawsAutoUpdated) {
       const state = await api.getState();
       DOCS = state.docs || DOCS;
       INFO = state.info || INFO;
+      await revalidateCalcState();
       setStatus();
       setVersionLine();
       historyLoaded = false;
@@ -985,39 +987,15 @@ function clipLine(s, max = 58) {
   return t.length > max ? t.slice(0, max).replace(/\s+\S*$/, '') + '…' : t;
 }
 
-/* Horizon: 10 минут реального срока = 1 звезда розыска, максимум 5 звёзд. */
-function wantedFromMinutes(min) {
-  const n = Number(min) || 0;
-  if (n <= 0) return 0;
-  return Math.min(5, Math.max(1, Math.ceil(n / 10)));
-}
-function horizonWanted(term) {
-  if (!term || !isBanServer()) return null;
-  const lo = wantedFromMinutes(term.min != null ? term.min : term.max);
-  const hi = wantedFromMinutes(term.max != null ? term.max : term.min);
-  if (!lo && !hi) return null;
-  return { min: lo, max: hi };
-}
-function horizonWantedLabel(w) {
-  if (!w || (!w.min && !w.max)) return '';
-  if (w.min === w.max) return `${w.max}★`;
-  return `${w.min}–${w.max}★`;
-}
-function horizonWantedChip(term) {
-  const w = horizonWanted(term);
-  if (!w) return '';
-  return `<span class="pen-chip wanted" title="Розыск по сроку: 10 минут = 1 звезда, максимум 5 звёзд">розыск ${escHtml(horizonWantedLabel(w))} · 10 мин = 1★</span>`;
-}
 function horizonMemoHtml() {
   if (serverId() !== 'nova-sa') return '';
   return `<div class="srv-memo horizon-memo">
-    <div class="srv-memo-title">Horizon — пересчёт сроков и розыск</div>
+    <div class="srv-memo-title">Horizon — пересчёт сроков</div>
     <div class="srv-memo-grid">
       <span>1 месяц лишения свободы = <b>3 мин</b></span>
       <span>1 год лишения свободы = <b>30 мин</b></span>
       <span>КПЗ — до <b>30 мин</b></span>
       <span>Федеральная тюрьма — до <b>50 мин</b></span>
-      <span>Розыск: <b>10 мин = 1★</b> (до 5★)</span>
     </div>
   </div>`;
 }
@@ -1031,11 +1009,11 @@ function lawNotesHtml(doc) {
 
 function penChips(r) {
   const chips = [];
+  if (r.requiresPart) return '<div class="res-pen"><span class="pen-chip">Нужно выбрать часть статьи</span></div>';
   const puns = r.punishments && r.punishments.length ? r.punishments : r.punishment ? [r.punishment] : [];
   puns.forEach((p) => chips.push(`<span class="pen-chip">${escHtml(clipLine(p, 64))}</span>`));
   if (r.fine && !(r.punishment || '').includes(r.fine)) chips.push(`<span class="pen-chip fine">${escHtml(r.fine)}</span>`);
-  if (r.term) chips.push(`<span class="pen-chip term">≈ ${escHtml(r.term.text)}</span>`);
-  if (r.term) chips.push(horizonWantedChip(r.term));
+  if (r.term) chips.push(`<span class="pen-chip term">≈ ${escHtml(formatBounds(r.term.min,r.term.max,n => n+' мин'))}</span>`);
   if (r.stars) chips.push(`<span class="pen-chip ${isBanServer() ? 'ban' : 'wanted'}"${isSprpServer() ? ` title="${escHtml(SPRP_DECODE)}"` : ''}>${escHtml(starChipText(r.stars))}</span>`);
   return chips.length ? `<div class="res-pen">${chips.join('')}</div>` : '';
 }
@@ -1060,6 +1038,7 @@ function docBadge(docLike) {
 
 function lawArticleCard(doc, a) {
   const num = String(a.num || '');
+  const articleId = articleIdentity(a);
   const title = a.displayTitle || a.title || `Статья ${num}`;
   const badge = docBadge(doc);
   /* Тело иногда совпадает с заголовком (статья целиком в одной строке) — не дублируем. */
@@ -1071,12 +1050,12 @@ function lawArticleCard(doc, a) {
     const titleText = normalizeText(title).replace(/[^a-zа-я0-9]/g, '');
     if (!(bodyText && titleText && bodyText === titleText)) bodyHtml = a.html;
   }
-  return `<section class="law-article" data-num="${escHtml(num)}">
+  return `<section class="law-article" data-num="${escHtml(num)}" data-article-id="${escHtml(articleId)}">
     <div class="law-art-top">
       <span class="code-badge code-${escHtml(badge.cls)}" title="${escHtml(badge.label || badge.text)}">${escHtml(badge.text)}</span>
       <span class="art-num">ст. ${escHtml(num)}</span>
       ${a.stars ? `<span class="res-stars">${escHtml(starsText(a.stars))}</span>` : ''}
-      ${(['УК', 'ДК', 'АК', 'УПК'].includes(doc.code) || doc.docType === 'rules') ? `<button class="calc-add" data-calc-key="${escHtml(doc.id + '#' + num)}" data-calc-doc="${escHtml(doc.id)}" data-calc-num="${escHtml(num)}" type="button" title="Отметить ст. ${escHtml(num)} в калькуляторе" aria-label="Отметить ст. ${escHtml(num)} в калькуляторе">${inCalc(doc.id, num) ? '✓' : '+'}</button>` : ''}
+      ${(['УК', 'ДК', 'АК', 'УПК'].includes(doc.code) || doc.docType === 'rules') ? `<button class="calc-add" data-calc-key="${escHtml(articleKey(doc.id, articleId))}" data-calc-doc="${escHtml(doc.id)}" data-calc-num="${escHtml(num)}" data-calc-article-id="${escHtml(articleId)}" type="button" title="Отметить ст. ${escHtml(num)} в калькуляторе" aria-label="Отметить ст. ${escHtml(num)} в калькуляторе">${inCalc(doc.id, articleId) ? '✓' : '+'}</button>` : ''}
     </div>
     <h3 class="law-art-title">${escHtml(title)}</h3>
     ${penChips(a)}
@@ -1109,7 +1088,7 @@ function renderResults(res) {
 
   if (!results.length) {
     listEl.innerHTML = `<div class="empty">По запросу <b>${escHtml(query)}</b> ничего не найдено.<br>Попробуйте другое слово или номер статьи.</div>`;
-    showWelcome();
+    if (!panelOpen()) showWelcome();
     return;
   }
 
@@ -1157,7 +1136,7 @@ function renderResults(res) {
         <span class="code-badge code-${escHtml(badge.cls)}" title="${escHtml(badge.label || badge.text)}">${escHtml(badge.text)}</span>
         ${artBit}
         ${starBit}
-        ${r.kind === 'article' && r.num && sr && (['УК', 'ДК', 'АК', 'УПК'].includes(r.code) || r.docType === 'rules') ? `<button class="calc-add${inCalc(r.docId, r.num) ? ' in' : ''}" data-calc-key="${escHtml(r.docId + '#' + r.num)}" type="button" title="Отметить ст. ${escHtml(r.num)} в калькуляторе" aria-label="Отметить ст. ${escHtml(r.num)} в калькуляторе">${inCalc(r.docId, r.num) ? '✓' : '+'}</button>` : ''}
+        ${r.kind === 'article' && r.num && sr && (['УК', 'ДК', 'АК', 'УПК'].includes(r.code) || r.docType === 'rules') ? `<button class="calc-add${inCalc(r.docId, articleIdentity(r)) ? ' in' : ''}" data-calc-key="${escHtml(articleKey(r.docId, articleIdentity(r)))}" type="button" title="Отметить ст. ${escHtml(r.num)} в калькуляторе" aria-label="Отметить ст. ${escHtml(r.num)} в калькуляторе">${inCalc(r.docId, articleIdentity(r)) ? '✓' : '+'}</button>` : ''}
       </div>
       <div class="res-title">${escHtml(r.title)}</div>
       ${penChips(r)}
@@ -1192,58 +1171,165 @@ function renderResults(res) {
     listEl.appendChild(wikiHint);
   }
 
-  showWelcome();
+  if (!panelOpen()) showWelcome();
   setActive(0);
 }
 
 function openResult(r) {
   if (query.trim()) recordQuery(query);
-  if (r && r.num) openArticle(r.docId, r.num);
+  if (r && r.num) openArticle(r.docId, articleIdentity(r));
   else if (r) openDoc(r.docId, null);
 }
 
 /* ------------------------- калькулятор наказания ------------------------- */
-/* Отмеченные статьи УК суммируются по сроку (время — по пересчёту УК:
-   1 год = 30 мин, 1 месяц = 3 мин) и штрафу. Числовых коэффициентов за
-   смягчающие/рецидив в УК нет (ст. 4.3 — только их учёт), поэтому проценты
-   ниже — явная настройка «под практику сервера», по умолчанию всё выключено. */
-
+/* Расчёт выполняется общим движком по политике конкретного сервера. */
 const CALC_KEY = 'nova.calculator.v1';
-const CALC_FLAGS_KEY = 'nova.calculator.flags.v1';
+const CALC_FLAGS_KEY = 'nova.calculator.flags.v1'; // совместимость при миграции
+const CALC_OPTIONS_KEY = 'nova.calculator.options.v2';
+const CALC_NOTICES_KEY = 'nova.calculator.notices.v2';
 const ADMIN_KEY = 'nova.calculator.admin.v1';
 const ADMIN_DEFAULT = { cmd: '', staticId: '', term: '', weapon: '1', byOn: false, nick: '', rtOn: false, rtTime: '16:15' };
 let calcItems = [];
-let calcFlags = { mit: {}, rec: false, mitPct: 25, recPct: 25 };
-let adminState = { ...ADMIN_DEFAULT };
+let calcFlags = {};
+let calcOptions = { itemChoices: {}, adminChoices: {} };
+let calcNotices = [];
+let calcVerifying = false;
+let calcVerified = true;
+let calcValidationToken = 0;
+const calcPending = new Set();
 
+function articleIdentity(a) {
+  return String(a?.articleId || a?.id || a?.num || '');
+}
+function articleKey(docId, articleId) {
+  return String(docId) + '#' + String(articleId);
+}
 function scopedKey(base) {
   return serverId() === 'nova-sa' ? base : `${base}.${serverId()}`;
 }
-function saveAdmin() {
-  try {
-    localStorage.setItem(scopedKey(ADMIN_KEY), JSON.stringify(adminState));
-  } catch {}
+function readScoped(key, fallback) {
+  try { return JSON.parse(localStorage.getItem(scopedKey(key)) || 'null') ?? fallback; }
+  catch { return fallback; }
 }
-function defaultAdminCmd() {
-  return adminCmdDefs()[0].id;
+function writeScoped(key, value) {
+  try { localStorage.setItem(scopedKey(key), JSON.stringify(value)); } catch {}
 }
+function saveAdmin() { writeScoped(ADMIN_KEY, adminState); }
+function defaultAdminCmd() { return adminCmdDefs()[0]?.id || ''; }
+function saveCalcOptions() { writeScoped(CALC_OPTIONS_KEY, calcOptions); }
+function saveCalcNotices() { writeScoped(CALC_NOTICES_KEY, calcNotices); }
+function noticeCalc(text) {
+  if (!calcNotices.includes(text)) calcNotices.push(text);
+  calcNotices = calcNotices.slice(-30);
+  saveCalcNotices();
+}
+let adminState = { ...ADMIN_DEFAULT };
 function loadCalcState() {
-  calcItems = [];
+  calcValidationToken++;
+  calcPending.clear();
+  calcVerifying = false;
+  calcVerified = false;
+  const stored = readScoped(CALC_KEY, []);
+  calcItems = Array.isArray(stored) ? stored.filter(e => e && typeof e === 'object' && e.docId != null && e.num != null) : [];
+  const options = readScoped(CALC_OPTIONS_KEY, {});
+  calcOptions = options && typeof options === 'object' && !Array.isArray(options)
+    ? { ...options, itemChoices: options.itemChoices && typeof options.itemChoices === 'object' && !Array.isArray(options.itemChoices) ? options.itemChoices : {} }
+    : { itemChoices: {} };
+  calcOptions.adminChoices = calcOptions.adminChoices && typeof calcOptions.adminChoices === 'object' && !Array.isArray(calcOptions.adminChoices) ? calcOptions.adminChoices : {};
+  const notices = readScoped(CALC_NOTICES_KEY, []);
+  calcNotices = Array.isArray(notices) ? notices.filter(x => typeof x === 'string') : [];
+  const legacy = readScoped(CALC_FLAGS_KEY, {});
+  if (legacy && (legacy.rec || Object.values(legacy.mit || {}).some(Boolean))) {
+    noticeCalc('Старые ручные процентные поправки отключены: неподтверждённые законом коэффициенты не применяются.');
+  }
+  calcFlags = {};
+  writeScoped(CALC_FLAGS_KEY, calcFlags);
+  const savedAdmin = readScoped(ADMIN_KEY, {});
+  adminState = { ...ADMIN_DEFAULT, cmd: defaultAdminCmd(), ...(savedAdmin && typeof savedAdmin === 'object' ? savedAdmin : {}) };
+  if (!adminCmdDefs().some(c => c.id === adminState.cmd)) adminState.cmd = defaultAdminCmd();
+}
+
+function entrySignature(e) {
+  return JSON.stringify([e.code,e.docType,e.chapter||'',e.title||'',e.tag||'',e.punishment||'',e.punishments||[],e.fine||'',e.stars||0,e.term||null,e.sentence||null,e.parts||[],e.status||'current',e.punitive,e.requiresPart,e.fineRange||null,e.source||'']);
+}
+function calcItemDescription(e) {
+  return `${e.label || e.code || 'Статья'} ${e.num}${e.chapter ? ' (' + e.chapter + ')' : ''}`;
+}
+function refreshCalcIfOpen() {
+  updateCalcBadge();
+  if ($('calcView') && !$('calcView').hidden) renderCalc();
+}
+async function revalidateCalcState() {
+  const token = ++calcValidationToken;
+  const server = serverId();
+  const selected = calcItems.slice();
+  calcVerifying = true;
+  calcVerified = false;
+  refreshCalcIfOpen();
+  if (!selected.length) {
+    calcVerifying = false; calcVerified = true;
+    refreshCalcIfOpen(); return;
+  }
   try {
-    const arr = JSON.parse(localStorage.getItem(scopedKey(CALC_KEY)) || '[]');
-    if (Array.isArray(arr)) calcItems = arr;
-  } catch { calcItems = []; }
-  calcFlags = { mit: {}, rec: false, mitPct: 25, recPct: 25 };
-  try {
-    const f = JSON.parse(localStorage.getItem(scopedKey(CALC_FLAGS_KEY)) || '{}');
-    if (f && typeof f === 'object') calcFlags = { ...calcFlags, ...f };
-  } catch {}
-  adminState = { ...ADMIN_DEFAULT, cmd: defaultAdminCmd() };
-  try {
-    const a = JSON.parse(localStorage.getItem(scopedKey(ADMIN_KEY)) || '{}');
-    if (a && typeof a === 'object') adminState = { ...adminState, ...a };
-  } catch {}
-  if (!adminCmdDefs().some((c) => c.id === adminState.cmd)) adminState.cmd = defaultAdminCmd();
+    const docs = new Map(await Promise.all([...new Set(selected.map(e => String(e.docId)))].map(async id => [id, await api.getDoc(id)])));
+    if (token !== calcValidationToken || server !== serverId()) return;
+    const next = [];
+    const choices = {};
+    const adminChoices = {};
+    let rulesChanged = false;
+    for (const old of selected) {
+      const doc = docs.get(String(old.docId));
+      const all = Array.isArray(doc?.articles) ? doc.articles : [];
+      let matches;
+      if (old.articleId) {
+        matches = all.filter(a => articleIdentity(a) === String(old.articleId));
+        // Нестабильный номер из очень старого формата не считаем идентификатором.
+        if (!matches.length && String(old.articleId) === String(old.num)) matches = all.filter(a => String(a.num) === String(old.num) && (!old.chapter || a.chapter === old.chapter));
+      } else {
+        matches = all.filter(a => String(a.num) === String(old.num) && (!old.chapter || a.chapter === old.chapter));
+      }
+      if (matches.length !== 1) {
+        if (old.docType === 'rules') rulesChanged = true;
+        noticeCalc(`${calcItemDescription(old)}: ${matches.length ? 'номер неоднозначен; выберите нужную статью заново' : 'статья удалена или изменился её идентификатор; выберите актуальную статью'}.`);
+        continue;
+      }
+      const fresh = entryFromArticle(doc, matches[0]);
+      fresh.duplicateNum = all.filter(a => String(a.num) === String(fresh.num)).length > 1;
+      const key = calcKeyOf(fresh);
+      if (next.some(e => calcKeyOf(e) === key)) continue;
+      const changed = entrySignature(old) !== entrySignature(fresh);
+      if (changed) {
+        if (old.docType === 'rules') rulesChanged = true;
+        noticeCalc(`${calcItemDescription(fresh)}: содержание или санкция обновлены; прежний выбор условий сброшен.`);
+      } else {
+        if (calcOptions.itemChoices[calcKeyOf(old)]) choices[key] = calcOptions.itemChoices[calcKeyOf(old)];
+        for (const [cmd, map] of Object.entries(calcOptions.adminChoices || {})) {
+          if (map?.[calcKeyOf(old)] != null) (adminChoices[cmd] ||= {})[key] = map[calcKeyOf(old)];
+        }
+      }
+      next.push(fresh);
+    }
+    calcItems = next;
+    calcOptions.itemChoices = choices;
+    calcOptions.adminChoices = adminChoices;
+    if (rulesChanged) { adminState.term = ''; saveAdmin(); }
+    saveCalc();
+    saveCalcOptions();
+    calcVerified = true;
+  } catch (err) {
+    if (token !== calcValidationToken || server !== serverId()) return;
+    noticeCalc('Не удалось сверить выбранные статьи с актуальной базой. Итог заблокирован; повторите проверку.');
+  } finally {
+    if (token === calcValidationToken && server === serverId()) {
+      calcVerifying = false;
+      refreshCalcIfOpen();
+    }
+  }
+}
+function calcNoticesHtml() {
+  const pending = calcVerifying ? '<p role="status">Проверка статей по актуальной базе…</p>' : !calcVerified ? '<p role="alert">Актуальность статей не подтверждена.</p><button type="button" class="ghost small" data-calc-revalidate>Повторить проверку</button>' : '';
+  if (!pending && !calcNotices.length) return '';
+  return `<section class="calc-feedback calc-feedback-warn" aria-live="polite">${pending}${calcNotices.length ? `<ul>${calcNotices.map(n=>`<li>${escHtml(n)}</li>`).join('')}</ul><button type="button" class="ghost small" data-calc-dismiss>Скрыть уведомления</button>` : ''}</section>`;
 }
 
 /* Короткая подпись правил из названия документа: «Общие правила государственных
@@ -1271,117 +1357,20 @@ function calcLabel(code, title) {
   return rulesLabel(title);
 }
 
-const MITIGATING = [
-  'Раскаяние лица',
-  'Добровольное прекращение противоправного поведения',
-  'Явка с повинной',
-  'Содействие органам правопорядка',
-  'Предотвращение вредных последствий / добровольное возмещение ущерба',
-];
+function saveCalc() { writeScoped(CALC_KEY, calcItems); }
 
-function saveCalc() {
-  try {
-    localStorage.setItem(scopedKey(CALC_KEY), JSON.stringify(calcItems));
-  } catch {}
-}
-
-function saveCalcFlags() {
-  try {
-    localStorage.setItem(scopedKey(CALC_FLAGS_KEY), JSON.stringify(calcFlags));
-  } catch {}
-}
-
-/* Команды админки зависят от сервера: на RMRP — /demorgan (минуты), /ban (дни),
-   /mute (минуты), /warn; на Nova-серверах — /jail, /mute, /ban, /warn. */
 function adminCmdDefs() {
-  if (serverId() === 'rmrp') {
-    return [
-      { id: 'demorgan', label: '/demorgan — деморган (минуты)', unit: 'мин', noTerm: false, kw: /(?:demorgan|деморган)/i },
-      { id: 'ban', label: '/ban — бан (дни)', unit: 'дней', noTerm: false, kw: /(?:ban\b|бан)/i },
-      { id: 'mute', label: '/mute — мут (минуты)', unit: 'мин', noTerm: false, kw: /(?:mute|мут)/i },
-      { id: 'warn', label: '/warn — варн', unit: '', noTerm: true, kw: /(?:warn|варн)/i },
-    ];
-  }
-  return [
-    { id: 'jail', label: '/jail — тюрьма', unit: 'мин', noTerm: false, kw: /jail/i },
-    { id: 'mute', label: '/mute — мут', unit: 'мин', noTerm: false, kw: /(?:mute|demorgan|мут)/i },
-    { id: 'ban', label: '/ban — бан', unit: 'дней', noTerm: false, kw: /(?:ban\b|бан)/i },
-    { id: 'warn', label: '/warn — варн', unit: '', noTerm: true, kw: /(?:warn|варн)/i },
-  ];
+  return window.RPAdminCalc?.commands(serverId()) || [];
 }
 function adminCmdDef(cmd = adminState.cmd) {
   const defs = adminCmdDefs();
-  return defs.find((c) => c.id === cmd) || defs[0];
+  return defs.find(c => c.id === cmd) || defs[0];
 }
-
 function calcKeyOf(e) {
-  return `${e.docId}#${e.num}`;
+  return String(e.id || articleKey(e.docId, e.articleId || e.num));
 }
-
-function inCalc(docId, num) {
-  return calcItems.some((e) => e.docId === docId && String(e.num) === String(num));
-}
-
-function calcFactor() {
-  const hasMit = MITIGATING.some((_, i) => calcFlags.mit && calcFlags.mit[i]);
-  let f = 1;
-  if (hasMit) f *= 1 - Number(calcFlags.mitPct || 0) / 100;
-  if (calcFlags.rec) f *= 1 + Number(calcFlags.recPct || 0) / 100;
-  return f;
-}
-
-function termMinutesFromText(text) {
-  if (!isBanServer()) return null;
-  const re = /(?:от\s+)?(\d+)(?:\s*(?:до|[-–—])\s*(\d+))?\s*(лет|год[а-я]*|месяц[а-я]*)/gi;
-  let min = 0;
-  let max = 0;
-  let found = false;
-  let m;
-  while ((m = re.exec(String(text || '')))) {
-    const mult = /месяц/i.test(m[3]) ? 3 : 30;
-    const lo = Number(m[1]);
-    const hi = m[2] ? Number(m[2]) : lo;
-    if (!Number.isFinite(lo) || !Number.isFinite(hi)) continue;
-    min += lo * mult;
-    max += hi * mult;
-    found = true;
-  }
-  return found ? { min, max } : null;
-}
-
-function entryTerm(e) {
-  if (e.term && (e.term.min || e.term.max)) return { min: e.term.min || 0, max: e.term.max || e.term.min || 0 };
-  const texts = e.punishments && e.punishments.length ? e.punishments.join(' ') : e.punishment || '';
-  return termMinutesFromText(texts);
-}
-
-function parseMoneyAmount(raw) {
-  const s = String(raw || '').replace(/\s+/g, '');
-  if (/^\d{1,3}(\.\d{3})+$/.test(s)) return Number(s.replace(/\./g, ''));
-  return Number(s.replace(/,/g, ''));
-}
-
-function fineRange(e) {
-  const texts = [e.fine || '', ...(e.punishments || []), e.punishment || ''].join(' ');
-  const nums = [];
-  const numPat = '(\\d[\\d\\s]*(?:[.,]\\d{3})+|\\d[\\d.]*\\d|\\d)';
-  const reSuffix = new RegExp(numPat + '(?:\\s*[-–—]\\s*' + numPat + ')?\\s*\\)?\\s*(?:\\$|долл[а-яё]*|руб[а-яё]*|₽|р\\.)', 'gi');
-  const rePrefix = new RegExp('(?:\\$|₽)\\s*' + numPat + '(?:\\s*[-–—]\\s*(?:\\$|₽)?\\s*' + numPat + ')?', 'gi');
-  const add = (raw) => {
-    if (!raw) return;
-    const n = parseMoneyAmount(raw);
-    if (Number.isFinite(n) && n > 0) nums.push(n);
-  };
-  for (const re of [reSuffix, rePrefix]) {
-    re.lastIndex = 0;
-    let m;
-    while ((m = re.exec(texts))) {
-      add(m[1]);
-      add(m[2]);
-    }
-  }
-  if (!nums.length) return null;
-  return { min: Math.min(...nums), max: Math.max(...nums) };
+function inCalc(docId, articleId) {
+  return calcItems.some(e => calcKeyOf(e) === articleKey(docId, articleId));
 }
 
 function fmtMoney(n) {
@@ -1390,38 +1379,18 @@ function fmtMoney(n) {
   return cur === '$' ? `${num}$` : `${num} ${cur}`;
 }
 
-/* Срок по приговору в месяцах — из текста наказания (1 год = 12 мес.).
-   Реальные минуты считаются отдельно (1 год = 30 мин, 1 месяц = 3 мин),
-   поэтому обратный пересчёт минут в месяцы не используется. */
-function sentenceMonthsFromText(text) {
-  const re = /(?:от\s+)?(\d+)(?:\s*(?:до|[-–—])\s*(\d+))?\s*(лет|год[а-я]*|месяц[а-я]*)/gi;
-  let min = 0;
-  let max = 0;
-  let found = false;
-  let m;
-  while ((m = re.exec(String(text || '')))) {
-    const mult = /месяц/i.test(m[3]) ? 1 : 12;
-    const lo = Number(m[1]) * mult;
-    const hi = (m[2] ? Number(m[2]) : Number(m[1])) * mult;
-    if (!Number.isFinite(lo) || !Number.isFinite(hi)) continue;
-    min += lo;
-    max += hi;
-    found = true;
-  }
-  return found ? { min, max } : null;
+function formatBounds(min, max, format) {
+  const hasMin = min != null && Number.isFinite(Number(min)), hasMax = max != null && Number.isFinite(Number(max));
+  if (!hasMin && !hasMax) return 'Не определён';
+  if (!hasMin) return 'до ' + format(Number(max));
+  if (!hasMax) return 'от ' + format(Number(min));
+  return Number(min) === Number(max) ? format(Number(min)) : format(Number(min)) + ' – ' + format(Number(max));
 }
-
-function entrySentenceMonths(e) {
-  if (e.sentence && (e.sentence.min || e.sentence.max)) return { min: e.sentence.min || 0, max: e.sentence.max || e.sentence.min || 0 };
-  const texts = e.punishments && e.punishments.length ? e.punishments.join(' ') : e.punishment || '';
-  return sentenceMonthsFromText(texts);
-}
-
 function fmtSentence(months) {
-  if (!months || months <= 0) return '—';
+  if (months == null || !Number.isFinite(Number(months)) || months < 0) return 'Не определён';
+  months = Math.round(Number(months)*10)/10;
   const years = Math.floor(months / 12);
-  let rest = months - years * 12;
-  rest = Math.round(rest * 10) / 10;
+  let rest = Math.round((months - years * 12) * 10) / 10;
   const parts = [];
   if (years > 0) parts.push(`${years} ${plural(years, 'год', 'года', 'лет')}`);
   if (rest > 0 || !parts.length) {
@@ -1432,67 +1401,26 @@ function fmtSentence(months) {
 }
 
 function calcTotals() {
-  const factor = calcFactor();
-  let tMin = 0;
-  let tMax = 0;
-  let hasTerm = false;
-  let sMin = 0;
-  let sMax = 0;
-  let hasSentence = false;
-  let fMin = 0;
-  let fMax = 0;
-  let hasFine = false;
-  let maxStars = 0;
-  const byCode = {};
-  for (const e of calcItems.filter((x) => x.docType !== 'rules')) {
-    const code = e.code || 'УК';
-    const bc = byCode[code] || (byCode[code] = { fMin: 0, fMax: 0, hasFine: false, tMin: 0, tMax: 0, hasTerm: false, sMin: 0, sMax: 0, hasSentence: false, maxStars: 0 });
-    const t = entryTerm(e);
-    if (t) {
-      hasTerm = true;
-      tMin += t.min;
-      tMax += t.max;
-      bc.hasTerm = true;
-      bc.tMin += t.min;
-      bc.tMax += t.max;
+  if (!window.RPCalcEngine || !window.RPCalcPolicy) return { complete: false, errors: ['Движок расчёта недоступен.'], warnings: [], alternatives: [], unresolved: [], info: [] };
+  if (!calcVerified || calcVerifying) return { complete: false, errors: ['Сначала подтвердите актуальность статей.'], warnings: [], alternatives: [], unresolved: [], info: [] };
+  try {
+    const totals = window.RPCalcEngine.calculate({ serverId: serverId(), items: calcItems.filter(x => x.docType !== 'rules'), flags: {}, options: calcOptions, policy: window.RPCalcPolicy });
+    const snapshot = Date.parse(window.RPCalcPolicy.SNAPSHOT);
+    const version = Date.parse(INFO.version || INFO.updated || '');
+    if (Number.isFinite(snapshot) && Number.isFinite(version) && version > snapshot) {
+      totals.provisional = true;
+      totals.warnings = [...(totals.warnings || []), `База новее проверенной политики от ${fmtDate(window.RPCalcPolicy.SNAPSHOT)}. Суммы предварительные: проверьте нормы о совокупности и пределах наказания.`];
     }
-    const sm = entrySentenceMonths(e);
-    if (sm) {
-      hasSentence = true;
-      sMin += sm.min;
-      sMax += sm.max;
-      bc.hasSentence = true;
-      bc.sMin += sm.min;
-      bc.sMax += sm.max;
-    }
-    const fr = fineRange(e);
-    if (fr) {
-      hasFine = true;
-      fMin += fr.min;
-      fMax += fr.max;
-      bc.hasFine = true;
-      bc.fMin += fr.min;
-      bc.fMax += fr.max;
-    }
-    if (e.stars && e.stars > maxStars) maxStars = e.stars;
-    if (e.stars && e.stars > bc.maxStars) bc.maxStars = e.stars;
+    return totals;
+  } catch (err) {
+    console.error(err);
+    return { complete: false, errors: ['Не удалось рассчитать выбранные статьи.'], warnings: [], alternatives: [], unresolved: [], info: [] };
   }
-  return {
-    factor,
-    termMin: hasTerm ? tMin * factor : 0,
-    termMax: hasTerm ? tMax * factor : 0,
-    hasTerm,
-    sentMin: hasSentence ? sMin * factor : 0,
-    sentMax: hasSentence ? sMax * factor : 0,
-    hasSentence,
-    fineMin: hasFine ? fMin * factor : 0,
-    fineMax: hasFine ? fMax * factor : 0,
-    hasFine,
-    maxStars,
-    banYears: BAN_YEARS[maxStars] || 0,
-    banDays: BAN_DAYS[maxStars] || 0,
-    byCode,
-  };
+}
+function protocolItem(e) {
+  const choice = calcOptions.itemChoices[calcKeyOf(e)] || {};
+  const part = (e.parts || []).find(p => String(p.id) === String(choice.partId));
+  return String(e.num) + (part ? ' (' + (part.label || part.id) + ')' : '') + (e.duplicateNum && e.chapter ? ' [' + e.chapter + ']' : '');
 }
 
 function protocolLine() {
@@ -1513,7 +1441,7 @@ function protocolLine() {
   for (const code of codes) {
     const items = calcItems.filter((e) => (e.code || 'УК') === code && e.docType !== 'rules');
     if (!items.length) continue;
-    lines.push(items.map((e) => e.num).join(' ') + ' ' + code);
+    lines.push(items.map(protocolItem).join(' ') + ' ' + code);
   }
   return lines.join('\n');
 }
@@ -1545,116 +1473,78 @@ function syncCalcHead() {
   if (cp) cp.hidden = calcTab === 'admin';
 }
 
-/* Причина для админ-команды — только пункты правил: «ОПС 6.2.2 + ОПГС 2.4». */
-function buildReason() {
-  return calcRulesItems()
-    .map((e) => `${e.label || 'ПРВ'} ${e.num}`)
-    .join(' + ');
+function calcRulesItemsForAdmin(cmd = adminState.cmd) {
+  const choice = calcOptions.adminChoices?.[cmd] || {};
+  return calcRulesItems().map(e=>({...e, adminOptionId: choice[calcKeyOf(e)]}));
 }
-
-/* Суммарный диапазон срока по отмеченным пунктам правил.
-   Внутри одного пункта альтернативы разделены «/» или «|»: для команды берём
-   все её варианты («Ban 3-7 дней / Ban 31 день» → 3–31), затем суммируем по пунктам. */
 function suggestRange(cmd) {
-  const def = adminCmdDef(cmd);
-  if (!def || def.noTerm) return null;
-  const kw = def.kw || /x^/;
-  const isDays = def.id === 'ban';
-  const u = isDays ? '(?:дн[а-яё]*|день|дня|дней|сут[а-яё]*)' : '(?:мин[а-яё]*|час[а-яё]*|ч\\.)';
-  const rangeRe = new RegExp('(\\d+)\\s*(?:\\s*[-–—]\\s*|\\s+до\\s+)(\\d+)\\s*' + u, 'i');
-  const singleRe = new RegExp('(\\d+)\\s*' + u, 'i');
-  let totMin = 0, totMax = 0, found = false;
-  for (const e of calcRulesItems()) {
-    const text = [e.punishment, ...(e.punishments || [])].filter(Boolean).join('; ');
-    if (!text) continue;
-    let ruleMin = null, ruleMax = null;
-    for (const seg of text.split(/\s*[|/;]\s*/)) {
-      if (!seg || !kw.test(seg)) continue;
-      let lo = null, hi = null, unitTxt = '';
-      const rm = seg.match(rangeRe);
-      if (rm) {
-        lo = Number(rm[1]); hi = Number(rm[2]); unitTxt = rm[0];
-      } else {
-        const sm = seg.match(singleRe);
-        if (sm) { lo = hi = Number(sm[1]); unitTxt = sm[0]; }
-      }
-      if (lo == null || !Number.isFinite(lo) || !Number.isFinite(hi)) continue;
-      const mult = !isDays && /час|ч\./i.test(unitTxt) ? 60 : 1;
-      lo *= mult; hi *= mult;
-      ruleMin = ruleMin == null ? lo : Math.min(ruleMin, lo);
-      ruleMax = ruleMax == null ? hi : Math.max(ruleMax, hi);
-    }
-    if (ruleMin == null) continue;
-    totMin += ruleMin;
-    totMax += ruleMax;
-    found = true;
+  return window.RPAdminCalc?.suggestRange(calcRulesItemsForAdmin(cmd), cmd, serverId()) || null;
+}
+function buildAdmin() {
+  if (!window.RPAdminCalc) return { ok:false, command:'', errors:['Движок команд недоступен'], warnings:[], reason:'', range:null };
+  if (!calcVerified || calcVerifying) return { ok:false, command:'', errors:['Проверьте актуальность статей'], warnings:[], reason:'', range:null };
+  try {
+    return window.RPAdminCalc.buildCommand({ items: calcRulesItemsForAdmin(), serverId: serverId(), ...adminState });
+  } catch (err) {
+    console.error(err);
+    return { ok:false, command:'', errors:['Ошибка проверки команды'], warnings:[], reason:'', range:null };
   }
-  return found ? { min: totMin, max: totMax } : null;
 }
-
-function suggestTerm(cmd) {
-  const r = suggestRange(cmd);
-  return r ? String(r.min) : '';
+function feedbackList(values, cls, title) {
+  const messages = (Array.isArray(values) ? values : []).map(v=>typeof v === 'string' ? v : String(v?.message || v?.label || '')).filter(Boolean);
+  return messages.length ? `<div class="calc-feedback ${cls}" role="${cls === 'calc-feedback-error' ? 'alert' : 'status'}"><b>${escHtml(title)}</b><ul>${messages.map(v=>`<li>${escHtml(v)}</li>`).join('')}</ul></div>` : '';
 }
-
-/* Подсказка под полем срока: суммарные мин/макс по отмеченным пунктам правил. */
-function termHintText(cmd) {
-  const def = adminCmdDef(cmd);
-  const r = suggestRange(cmd);
-  if (!r || !def) return '';
-  const unit = def.unit || 'мин';
-  return r.min === r.max
-    ? `По статьям правил суммарно: ${r.min} ${unit}`
-    : `По статьям правил суммарно: мин ${r.min} · макс ${r.max} (${unit})`;
+function adminRangeHtml(r) {
+  if (!r || !Array.isArray(r.items)) return '';
+  return `<div class="admin-range-details"><b>Условия и варианты по пунктам</b>${r.items.map(item=>{
+    const matches = calcRulesItems().filter(e=>String(e.docId)===String(item.docId)&&String(e.num)===String(item.num));
+    const key = item.key || (matches.length===1 ? calcKeyOf(matches[0]) : '');
+    const opts = Array.isArray(item.allOptions) ? item.allOptions : [];
+    const selection = key && opts.length > 1 ? `<label class="calc-choice"><span>Вариант наказания</span><select data-admin-option-key="${escHtml(key)}"><option value="">Все допустимые варианты</option>${opts.map(o=>`<option value="${escHtml(String(o.id))}"${String(item.selectedOptionId)===String(o.id)?' selected':''}>${escHtml(String(o.text || o.condition || (o.indefinite ? 'Бессрочно' : 'Срок требует уточнения')))}</option>`).join('')}</select></label>` : '';
+    return `<div class="admin-range-row"><b>${escHtml(String(item.label || 'Пункт'))} ${escHtml(String(item.num || ''))}</b>${selection}${(item.options || []).length ? `<ul>${item.options.map(o=>`<li>${escHtml(String(o.text || o.condition || (o.indefinite ? 'Бессрочно' : 'Срок требует уточнения')))}${o.condition && o.text && !String(o.text).includes(o.condition) ? ' · ' + escHtml(o.condition) : ''}</li>`).join('')}</ul>` : '<p>Для этой команды срок не определён.</p>'}</div>`;
+  }).join('')}</div>`;
 }
-
-function adminLine() {
-  const a = adminState;
-  const def = adminCmdDef(a.cmd);
-  const parts = ['/' + (def ? def.id : a.cmd)];
-  parts.push(String(a.staticId || '').trim() || '___');
-  if (!(def && def.noTerm)) parts.push(String(a.term || '').trim() || '___');
-  if (def && def.id === 'jail') parts.push(a.weapon === '0' ? '0' : '1');
-  let reason = buildReason();
-  if (a.byOn) reason += (reason ? ' ' : '') + '/ by ' + (String(a.nick || '').trim() || '___');
-  if (a.rtOn) reason += (reason ? ' ' : '') + `(r-t ${a.rtTime || '__:__'})`;
-  if (reason) parts.push(reason);
-  return parts.join(' ');
+function adminBoundText(r, kind) {
+  return r && Number.isFinite(r[kind]) ? String(r[kind]) : '—';
 }
-
+function adminFooterHtml(validation) {
+  const validationHtml = feedbackList(validation.errors, 'calc-feedback-error', 'Команда не готова')
+    + feedbackList(validation.warnings, 'calc-feedback-warn', 'Условия наказания');
+  return validationHtml + adminRangeHtml(validation.range);
+}
 function refreshAdminPreview() {
-  const a = adminState;
-  const def = adminCmdDef(a.cmd);
+  const def = adminCmdDef(adminState.cmd);
+  const validation = buildAdmin();
   const pre = $('adminPreview');
-  if (pre) pre.textContent = adminLine();
+  if (pre) pre.textContent = validation.ok ? validation.command : 'Заполните корректные данные и уточните условия.';
   const rs = $('adminReason');
-  if (rs) rs.textContent = buildReason() || '(причина соберётся из отмеченных статей)';
+  if (rs) rs.textContent = validation.reason || '(причина собирается из отмеченных правил)';
   const tr = $('adminTermRow');
   if (tr) tr.hidden = !def || def.noTerm;
   const wr = $('adminWeaponRow');
   if (wr) wr.hidden = !def || def.id !== 'jail';
   const lbl = $('adminTermLabel');
-  if (lbl) lbl.textContent = def ? `Срок, ${def.unit}` : 'Срок';
-  const r = suggestRange(a.cmd);
-  const unit = (def && def.unit) || 'мин';
-  const minEl = $('adminMinVal');
-  if (minEl) minEl.textContent = r ? String(r.min) : '—';
-  const maxEl = $('adminMaxVal');
-  if (maxEl) maxEl.textContent = r ? String(r.max) : '—';
-  document.querySelectorAll('.term-card-unit').forEach((el) => {
-    el.textContent = r ? unit : 'нет срока в статьях';
-  });
+  if (lbl) lbl.textContent = def ? `Срок, ${def.unit || ''}` : 'Срок';
+  const r = validation.range || suggestRange(adminState.cmd);
+  const minEl = $('adminMinVal'); if (minEl) minEl.textContent = adminBoundText(r,'min');
+  const maxEl = $('adminMaxVal'); if (maxEl) maxEl.textContent = adminBoundText(r,'max');
+  for (const b of document.querySelectorAll('[data-admin-suggest]')) b.disabled = !r || !Number.isFinite(r[b.dataset.adminSuggest]);
+  document.querySelectorAll('.term-card-unit').forEach(el => { el.textContent = r?.complete ? def?.unit || '' : 'требует уточнения'; });
+  const f = $('adminFeedback'); if (f) f.innerHTML = adminFooterHtml(validation);
+  const copy = $('adminCopyBtn'); if (copy) copy.disabled = !validation.ok;
 }
 
 function adminBuilderHtml() {
   const a = adminState;
   const defs = adminCmdDefs();
+  if (!defs.length) return '<p class="calc-feedback calc-feedback-error">Движок команд недоступен.</p>';
   if (!defs.some((c) => c.id === a.cmd)) a.cmd = defs[0].id;
   const def = adminCmdDef(a.cmd);
   const cmdOpts = defs
     .map((c) => `<option value="${c.id}"${a.cmd === c.id ? ' selected' : ''}>${escHtml(c.label)}</option>`)
     .join('');
-  const r = suggestRange(a.cmd);
+  const validation = buildAdmin();
+  const r = validation.range || suggestRange(a.cmd);
   const unit = (def && def.unit) || 'мин';
   const noTerm = Boolean(def && def.noTerm);
   return `
@@ -1665,24 +1555,24 @@ function adminBuilderHtml() {
         <select data-admin="cmd" aria-label="Тип команды">${cmdOpts}</select>
       </label>
       <label class="admin-field"><span>Статик игрока</span>
-        <input type="text" data-admin="staticId" value="${escHtml(a.staticId || '')}" placeholder="напр. 12345" autocomplete="off" spellcheck="false" aria-label="Статик игрока">
+        <input type="text" data-admin="staticId" value="${escHtml(String(a.staticId ?? ''))}" inputmode="numeric" pattern="[0-9]+" placeholder="напр. 12345" autocomplete="off" spellcheck="false" aria-label="Статик игрока">
       </label>
     </div>
     <div id="adminTermRow"${noTerm ? ' hidden' : ''}>
       <div class="admin-field-label" id="adminTermLabel">Срок, ${escHtml(unit)}</div>
       <div class="term-range">
-        <button type="button" class="term-card" data-admin-suggest="min" title="Подставить минимальный суммарный срок по отмеченным статьям">
+        <button type="button" class="term-card" data-admin-suggest="min"${Number.isFinite(r?.min) ? '' : ' disabled'} title="Подставить минимальный суммарный срок по отмеченным статьям">
           <span class="term-card-label">Минимум по статьям</span>
-          <b id="adminMinVal">${r ? r.min : '—'}</b>
-          <span class="term-card-unit">${r ? escHtml(unit) : 'нет срока в статьях'}</span>
+          <b id="adminMinVal">${adminBoundText(r,'min')}</b>
+          <span class="term-card-unit">${r?.complete ? escHtml(unit) : 'требует уточнения'}</span>
         </button>
-        <button type="button" class="term-card" data-admin-suggest="max" title="Подставить максимальный суммарный срок по отмеченным статьям">
+        <button type="button" class="term-card" data-admin-suggest="max"${Number.isFinite(r?.max) ? '' : ' disabled'} title="Подставить максимальный суммарный срок по отмеченным статьям">
           <span class="term-card-label">Максимум по статьям</span>
-          <b id="adminMaxVal">${r ? r.max : '—'}</b>
-          <span class="term-card-unit">${r ? escHtml(unit) : 'нет срока в статьях'}</span>
+          <b id="adminMaxVal">${adminBoundText(r,'max')}</b>
+          <span class="term-card-unit">${r?.complete ? escHtml(unit) : 'требует уточнения'}</span>
         </button>
         <label class="admin-field term-own"><span>Свой срок</span>
-          <input type="number" min="0" data-admin="term" value="${escHtml(a.term || '')}" placeholder="${escHtml(unit)}" aria-label="Свой срок наказания">
+          <input type="number" min="0" data-admin="term" value="${escHtml(String(a.term ?? ''))}" step="1" inputmode="numeric" placeholder="${escHtml(unit)}" aria-label="Свой срок наказания">
         </label>
       </div>
     </div>
@@ -1696,17 +1586,18 @@ function adminBuilderHtml() {
     <div class="admin-postfixes">
       <label class="check admin-check"><input type="checkbox" data-admin="byOn"${a.byOn ? ' checked' : ''}><span>постфикс «/ by Ник_админа»</span></label>
       <label class="admin-field"><span>Ник админа</span>
-        <input type="text" data-admin="nick" value="${escHtml(a.nick || '')}" placeholder="Nick_Name" autocomplete="off" spellcheck="false"${a.byOn ? '' : ' disabled'} aria-label="Ник админа для постфикса / by">
+        <input type="text" data-admin="nick" value="${escHtml(String(a.nick ?? ''))}" placeholder="Nick_Name" autocomplete="off" spellcheck="false"${a.byOn ? '' : ' disabled'} aria-label="Ник админа для постфикса / by">
       </label>
       <label class="check admin-check"><input type="checkbox" data-admin="rtOn"${a.rtOn ? ' checked' : ''}><span>постфикс «(r-t HH:MM)» — по репорт-тикету</span></label>
       <label class="admin-field"><span>Время нарушения</span>
-        <input type="time" data-admin="rtTime" value="${escHtml(a.rtTime || '16:15')}"${a.rtOn ? '' : ' disabled'} aria-label="Время нарушения для постфикса r-t">
+        <input type="time" data-admin="rtTime" value="${escHtml(String(a.rtTime ?? '16:15'))}"${a.rtOn ? '' : ' disabled'} aria-label="Время нарушения для постфикса r-t">
       </label>
     </div>
-    <div class="admin-reason" id="adminReason">${escHtml(buildReason() || '(причина соберётся из отмеченных статей)')}</div>
-    <pre class="calc-protocol admin-preview" id="adminPreview">${escHtml(adminLine())}</pre>
+    <div class="admin-reason" id="adminReason">${escHtml(validation.reason || '(причина соберётся из отмеченных статей)')}</div>
+    <pre class="calc-protocol admin-preview" id="adminPreview">${escHtml(validation.ok ? validation.command : 'Заполните корректные данные и уточните условия.')}</pre>
+    <div id="adminFeedback">${adminFooterHtml(validation)}</div>
     <div class="calc-actions">
-      <button class="ghost" id="adminCopyBtn" type="button">Копировать команду</button>
+      <button class="ghost" id="adminCopyBtn" type="button"${validation.ok ? '' : ' disabled'}>Копировать команду</button>
     </div>
   </div>`;
 }
@@ -1714,10 +1605,14 @@ function adminBuilderHtml() {
 
 function resetCalc() {
   calcItems = [];
-  calcFlags = { mit: {}, rec: false, mitPct: 25, recPct: 25 };
-  adminState = { ...adminState, term: '', byOn: false, rtOn: false };
+  calcFlags = {};
+  calcOptions = { itemChoices: {}, adminChoices: {} };
+  calcNotices = [];
+  calcValidationToken++; calcVerified = true; calcVerifying = false;
+  adminState = { ...ADMIN_DEFAULT, cmd: defaultAdminCmd() };
   saveCalc();
-  saveCalcFlags();
+  saveCalcOptions();
+  saveCalcNotices();
   saveAdmin();
   updateCalcBadge();
   renderCalc();
@@ -1739,53 +1634,71 @@ function updateCalcBadge() {
   });
   const artBtn = $('calcArtBtn');
   if (artBtn && currentDoc && currentDoc.article) {
-    const on = inCalc(currentDoc.id, currentDoc.article.num);
+    const on = inCalc(currentDoc.id, articleIdentity(currentDoc.article));
     artBtn.textContent = on ? '✓ В калькуляторе' : '+ Калькулятор';
     artBtn.classList.toggle('in', on);
   }
 }
 
-function toggleCalc(entry) {
-  const i = calcItems.findIndex((e) => e.docId === entry.docId && String(e.num) === String(entry.num));
+async function toggleCalc(entry) {
+  if (calcVerifying) { toast('Дождитесь проверки статей'); return; }
+  const key = calcKeyOf(entry);
+  const i = calcItems.findIndex(e => calcKeyOf(e) === key);
   if (i >= 0) {
     calcItems.splice(i, 1);
+    delete calcOptions.itemChoices[key];
+    for (const map of Object.values(calcOptions.adminChoices || {})) if (map) delete map[key];
+    if (entry.docType === 'rules') { adminState.term = ''; saveAdmin(); }
     toast(`Ст. ${entry.num} убрана из калькулятора`);
   } else {
-    calcItems.push(entry);
-    toast(`Ст. ${entry.num} добавлена в калькулятор`);
+    if (calcPending.has(key)) return;
+    calcPending.add(key);
+    const server = serverId(), token = calcValidationToken;
+    try {
+      const data = await api.getArticle(entry.docId, entry.articleId || entry.num);
+      if (server !== serverId() || token !== calcValidationToken) return;
+      if (!data?.doc || !data?.article) { toast('Статья не найдена или неоднозначна'); return; }
+      const fresh = entryFromArticle(data.doc, data.article);
+      const full = await api.getDoc(entry.docId);
+      if (server !== serverId() || token !== calcValidationToken) return;
+      if (Array.isArray(full?.articles)) fresh.duplicateNum = full.articles.filter(a=>String(a.num)===fresh.num).length > 1;
+      if (calcItems.some(e => calcKeyOf(e) === calcKeyOf(fresh))) return;
+      calcItems.push(fresh);
+      toast(`Ст. ${fresh.num} добавлена в калькулятор`);
+    } catch (err) {
+      toast('Не удалось получить актуальную статью');
+      return;
+    } finally { calcPending.delete(key); }
   }
   saveCalc();
-  updateCalcBadge();
-  const cv = $('calcView');
-  if (cv && !cv.hidden) renderCalc();
+  saveCalcOptions();
+  refreshCalcIfOpen();
 }
 
 function entryFromResult(r) {
-  return {
-    docId: r.docId,
-    num: String(r.num),
-    code: r.code || 'УК',
-    docType: r.docType || '',
-    label: r.docType === 'rules' ? calcLabel(r.code, r.docTitle || '') : r.code || '',
-    title: r.title || '',
-    punishment: r.punishment || '',
-    punishments: r.punishments || [],
-    fine: r.fine || '',
-    stars: r.stars || 0,
-    banDays: r.banDays || 0,
-    term: r.term || null,
-    sentence: r.sentence || null,
-    parts: r.parts || [],
-  };
+  return entryFromArticle({id:r.docId, code:r.code, docType:r.docType, title:r.docTitle, kind:r.docKind}, { ...r, id: articleIdentity(r) });
 }
 
 function entryFromArticle(doc, article) {
+  const articleId = articleIdentity(article);
+  const docId = String(doc.id);
+  const docType = doc.docType || (doc.kind === 'rules' ? 'rules' : 'code');
   return {
-    docId: doc.id,
+    id: articleKey(docId, articleId),
+    docId, articleId,
     num: String(article.num),
+    chapter: article.chapter || '',
+    duplicateNum: Boolean(article.duplicateNum || article.ambiguousNum),
+    tag: article.tag || '',
+    status: article.status || 'current',
+    punitive: article.punitive,
+    requiresPart: article.requiresPart,
+    fineRange: article.fineRange || null,
+    source: article.source || '',
+    content: article.source || article.text || '',
     code: doc.code || 'УК',
-    docType: doc.docType || '',
-    label: doc.docType === 'rules' ? calcLabel(doc.code, doc.title || '') : doc.code || '',
+    docType,
+    label: docType === 'rules' ? calcLabel(doc.code, doc.title || '') : doc.code || '',
     title: article.title || '',
     punishment: article.punishment || '',
     punishments: article.punishments || [],
@@ -1807,22 +1720,43 @@ function calcRulesIdx() {
 }
 
 function calcItemRow({ e, i }) {
-  const fr = fineRange(e);
-  const tm = entryTerm(e);
+  const key = calcKeyOf(e);
+  const selectedPart = (e.parts || []).find(p=>String(p.id) === String(calcOptions.itemChoices[key]?.partId));
+  const shown = selectedPart || e;
+  const raw = (shown.punishments || []).join('; ') || shown.punishment || '';
+  const detailChips = penChips({...shown, punishments:[], punishment:raw ? '' : shown.punishment});
   return `<div class="calc-item">
     <span class="code-badge code-${escHtml(e.docType === 'rules' ? 'rules' : (e.code || 'ук').toLowerCase())}">${escHtml(e.docType === 'rules' ? (e.label || 'ПРВ') : (e.code || 'УК'))}</span>
     <div class="calc-item-main">
-      <div class="calc-item-title">ст. ${escHtml(e.num)} — ${escHtml(clipLine(e.title || (e.punishments || []).join(' ') || e.punishment || '', 90))}</div>
+      <div class="calc-item-title">ст. ${escHtml(e.num)} — ${escHtml(clipLine(e.title || raw, 90))}</div>
+      ${e.chapter ? `<div class="calc-item-context">${escHtml(e.chapter)}</div>` : ''}
+      ${selectedPart ? `<div class="calc-item-context">${escHtml(selectedPart.label || selectedPart.id)}</div>` : ''}
       <div class="calc-item-sub">
-        ${e.punishment || (e.punishments || []).length ? `<span>${escHtml(clipLine((e.punishments || []).join('; ') || e.punishment, 110))}</span>` : ''}
-        ${tm ? `<span class="pen-chip term">≈ ${tm.min === tm.max ? tm.min : tm.min + '–' + tm.max} мин</span>` : ''}
-        ${tm ? horizonWantedChip(tm) : ''}
-        ${fr ? `<span class="pen-chip fine">штраф ${fr.min === fr.max ? fmtMoney(fr.min) : fmtMoney(fr.min) + '–' + fmtMoney(fr.max)}</span>` : ''}
-        ${e.stars ? `<span class="pen-chip ${isBanServer() ? 'ban' : 'wanted'}">${escHtml(starChipText(e.stars))}</span>` : ''}
+        ${raw ? `<span>${escHtml(clipLine(raw, 180))}</span>` : ''}
+        ${detailChips}
       </div>
+      ${!selectedPart && (e.parts || []).length > 1 ? '<div class="calc-item-context">Для определения санкции выберите часть.</div>' : ''}
+      <button type="button" class="ghost small calc-source-btn" data-calc-open="${i}">Открыть статью</button>
     </div>
     <button class="ghost icon calc-remove" data-calc-remove="${i}" title="Убрать из калькулятора" aria-label="Убрать ст. ${escHtml(e.num)} из калькулятора">✕</button>
   </div>`;
+}
+function optionHtml(choice) {
+  const key = String(choice.key || '@global');
+  const field = String(choice.field || '');
+  if (!field) return '';
+  const val = key === '@global' ? calcOptions[field] : calcOptions.itemChoices[key]?.[field];
+  const current = val ?? choice.value ?? '';
+  const item = calcItems.find(e => calcKeyOf(e) === key);
+  const caption = String(choice.label || field);
+  const itemCode = item ? String(item.code || item.label || '') + ' ' + item.num : '';
+  const label = item && !caption.startsWith(itemCode) ? itemCode + ' · ' + caption : caption;
+  const attrs = `data-calc-choice-key="${escHtml(key)}" data-calc-choice-field="${escHtml(field)}" aria-label="${escHtml(label)}"`;
+  if (choice.kind === 'number') {
+    return `<label class="calc-choice"><span>${escHtml(label)}</span><input type="number" ${attrs} value="${escHtml(String(current))}"${Number.isFinite(choice.min) ? ' min="'+choice.min+'"' : ''}${Number.isFinite(choice.max) ? ' max="'+choice.max+'"' : ''} step="${Number.isFinite(choice.step) ? choice.step : 'any'}"></label>`;
+  }
+  const options = Array.isArray(choice.choices) ? choice.choices : [];
+  return `<label class="calc-choice"><span>${escHtml(label)}</span><select ${attrs}><option value="">Выберите</option>${options.map(o=>`<option value="${escHtml(String(o.id))}"${String(current) === String(o.id) ? ' selected' : ''}>${escHtml(String(o.label || o.id))}</option>`).join('')}</select></label>`;
 }
 
 function renderCalc() {
@@ -1834,83 +1768,64 @@ function renderCalc() {
 }
 
 function renderCalcPunish(body) {
+  const cp = $('calcCopy'); if (cp) cp.disabled = true;
+  const notices = calcNoticesHtml();
   if (mode !== 'laws') {
-    body.innerHTML = `<div class="admin-notice">
-      <b>IC-наказания работают только во вкладке «Законы».</b>
-      <p>Срок, штрафы и строка для протокола считаются по статьям УК, ДК, АК и УПК. Пункты правил — в OOC-калькуляторе (он доступен только во вкладке «Правила»).</p>
-      <button class="ghost" type="button" data-calc-goto-laws>Перейти во вкладку «Законы»</button>
-    </div>`;
+    body.innerHTML = notices + '<div class="admin-notice"><b>IC-наказания рассчитываются во вкладке «Законы».</b><p>Пункты правил используются в OOC-калькуляторе.</p><button class="ghost" type="button" data-calc-goto-laws>Перейти во вкладку «Законы»</button></div>';
     return;
   }
   const lawIdx = calcLawIdx();
-  const banMode = isBanServer();
-  const s = srv();
-  const memo = horizonMemoHtml();
   if (!lawIdx.length) {
-    const emptyNote = banMode
-      ? 'Срок считается по пересчёту: 1 год лишения свободы = 30 минут, 1 месяц = 3 минуты. КПЗ — до 30 минут, Федеральная тюрьма — до 50 минут. Звёзды статьи дают запрет на госслужбу (ст. 4.13 УК), а розыск — 10 минут срока = 1 звезда (до 5★).'
-      : (serverId() === 'rmrp'
-        ? `Срок считается по нормам УК РФ; в КоАП 1 игровой день = 1 реальная минута. ${SPRP_DECODE}: звёзды показывают приоритет розыска.`
-        : 'Сроки и штрафы берутся из статей кодекса; явные OOC-минуты и розыскные звёзды учитываются как указано в законе.');
-    body.innerHTML = calcItems.length
-      ? `${memo}<div class="calc-empty">
-          <p><b>Здесь только законы.</b> Отмечены пункты правил — они считаются во вкладке «OOC · Админка» (доступна только во вкладке «Правила»).</p>
-        </div>`
-      : `${memo}<div class="calc-empty">
-          <p><b>Пока пусто.</b> Отметьте статьи УК, ДК, АК и УПК кнопкой «<b>+</b>» в результатах поиска, в тексте кодекса или «+ Калькулятор» в карточке статьи — например, найдите <button class="ghost small" data-calc-search="${serverId() === 'rmrp' ? '§38' : '§6.2'}" type="button">${serverId() === 'rmrp' ? '§38' : '§6.2'}</button>.</p>
-          <p class="calc-note">${emptyNote}</p>
-          <p class="calc-note">Пункты правил складываются в OOC-калькуляторе — он доступен только во вкладке «Правила».</p>
-        </div>`;
+    body.innerHTML = notices + '<div class="calc-empty"><p><b>Нет выбранных статей.</b> Отметьте статьи УК, ДК, АК и УПК кнопкой «+».</p></div>';
     return;
   }
-  const pctOptions = (cur) =>
-    [0, 10, 25, 33, 50].map((v) => `<option value="${v}"${v === Number(cur) ? ' selected' : ''}>${v}%</option>`).join('');
   const t = calcTotals();
-  const itemRows = lawIdx.map(calcItemRow).join('');
-  const fineCodes = Object.keys(t.byCode).filter((c) => t.byCode[c] && t.byCode[c].hasFine);
-  const wMin = banMode && t.hasTerm ? wantedFromMinutes(t.termMin) : 0;
-  const wMax = banMode && t.hasTerm ? wantedFromMinutes(t.termMax) : 0;
-  const wantedTotal = wMin || wMax
-    ? `<div class="calc-total"><span class="calc-total-label">Розыск по сроку</span><b>${wMin === wMax ? `${wMax}★` : `${wMin}★ – ${wMax}★`} ${starsText(wMax, 5)}</b><span class="calc-total-sub">10 минут реального срока = 1★ · максимум 5★</span></div>`
-    : '';
-  const starTotal = banMode
-    ? `${t.maxStars ? `<div class="calc-total"><span class="calc-total-label">Запрет на госслужбу</span><b>${escHtml(starsText(t.maxStars))} ${t.banYears} лет</b><span class="calc-total-sub">${t.banDays ? `${t.banDays} дн. · ` : ''}по самой тяжёлой статье</span></div>` : ''}${wantedTotal}`
-    : (t.maxStars ? `<div class="calc-total"><span class="calc-total-label">${isSprpServer() ? 'Максимальный розыск по СПРП' : 'Максимальный розыск'}</span><b>${escHtml(starsText(t.maxStars, isSprpServer() ? Math.max(5, t.maxStars) : 5))}</b><span class="calc-total-sub">${isSprpServer() ? `${SPRP_DECODE} · ` : ''}по самой тяжёлой статье</span></div>` : '');
-
-  body.innerHTML = `
-    ${memo}
-    <div class="calc-items">${itemRows}</div>
-    <div class="calc-totals">
-      ${t.hasSentence || t.hasTerm ? `<div class="calc-total"><span class="calc-total-label">Суммарный срок</span><b>${t.hasSentence ? fmtSentence(t.sentMin) + (t.sentMin !== t.sentMax ? ' – ' + fmtSentence(t.sentMax) : '') : '—'}</b>${t.hasTerm ? `<span class="calc-total-sub">≈ ${Math.round(t.termMin)}${t.termMin !== t.termMax ? '–' + Math.round(t.termMax) : ''} мин реального времени</span>` : ''}</div>` : ''}
-      ${t.hasFine ? `<div class="calc-total"><span class="calc-total-label">Суммарный штраф</span><b>${t.fineMin === t.fineMax ? fmtMoney(Math.round(t.fineMin)) : fmtMoney(Math.round(t.fineMin)) + ' – ' + fmtMoney(Math.round(t.fineMax))}</b>${fineCodes.length > 1 ? `<span class="calc-total-sub">${fineCodes.map((c) => `${c} ${t.byCode[c].fMin * t.factor === t.byCode[c].fMax * t.factor ? fmtMoney(Math.round(t.byCode[c].fMin * t.factor)) : fmtMoney(Math.round(t.byCode[c].fMin * t.factor)) + '–' + fmtMoney(Math.round(t.byCode[c].fMax * t.factor))}`).join(' · ')}</span>` : ''}</div>` : ''}
-      ${starTotal}
-      ${t.factor !== 1 ? `<div class="calc-total"><span class="calc-total-label">Коэффициент</span><b>× ${t.factor.toFixed(2)}</b><span class="calc-total-sub">смягчающие / рецидив</span></div>` : ''}
-    </div>
+  const complete = t.complete === true;
+  const banMode = isBanServer();
+  const stars = Number(t.maxStars) || 0;
+  const totals = [];
+  if (complete) {
+    if (t.hasSentence || t.hasTerm) {
+      const hasSentence = t.hasSentence;
+      const sentence = hasSentence ? formatBounds(t.sentMin,t.sentMax,fmtSentence) : 'Не определён';
+      const term = t.hasTerm ? `<span class="calc-total-sub">≈ ${formatBounds(t.termMin,t.termMax,n=>Math.round(n)+' мин')} реального времени</span>` : '';
+      totals.push(`<div class="calc-total"><span class="calc-total-label">Срок по приговору</span><b>${sentence}</b>${term}</div>`);
+    }
+    if (t.hasFine) totals.push(`<div class="calc-total"><span class="calc-total-label">Штраф</span><b>${formatBounds(t.fineMin,t.fineMax,fmtMoney)}</b></div>`);
+    if (stars) {
+      const label = banMode ? 'Запрет на госслужбу' : isSprpServer() ? 'Розыск по СПРП' : 'Максимальный розыск';
+      const value = banMode && Number.isFinite(t.banYears) ? `${starsText(stars)} ${t.banYears} лет` : starsText(stars, isSprpServer() ? Math.max(5,stars) : 5);
+      totals.push(`<div class="calc-total"><span class="calc-total-label">${label}</span><b>${escHtml(value)}</b>${banMode && t.banDays ? `<span class="calc-total-sub">${t.banDays} дн.</span>` : ''}</div>`);
+    }
+  }
+  if (complete && t.execution) {
+    const e = t.execution;
+    totals.push(`<div class="calc-total"><span class="calc-total-label">Исполнение наказания</span><b>${e.venue === 'federal' ? 'Федеральная тюрьма' : 'КПЗ'}</b><span class="calc-total-sub">Лимит ${e.cap} мин · исходный срок ${formatBounds(e.rawMin,e.rawMax,n=>Math.round(n)+' мин')}</span></div>`);
+  }
+  const choices = (Array.isArray(t.alternatives) ? t.alternatives : []).map(optionHtml).join('');
+  const warnings = feedbackList(t.errors, 'calc-feedback-error', 'Расчёт недоступен') + feedbackList(t.warnings, 'calc-feedback-warn', 'Условия и ограничения') + feedbackList(t.info, 'calc-feedback-info', 'Основание расчёта');
+  const protocol = protocolLine();
+  const arithmetic = serverId() === 'nova-newera' && lawIdx.filter(({e})=>e.code==='УК').length > 1;
+  const totalHeading = t.provisional ? 'Предварительный итог — политика требует перепроверки' : arithmetic ? 'Арифметический ориентир, не установленный общий предел' : 'Рассчитанный диапазон';
+  const compensation = (Array.isArray(t.compensation) ? t.compensation : []).map(c=>[c.label,c.text].filter(Boolean).join(': '));
+  body.innerHTML = notices + `
+    <div class="calc-protocol-label">Политика: ${escHtml(fmtDate(window.RPCalcPolicy?.SNAPSHOT || ''))}</div>
+    <div class="calc-items">${lawIdx.map(calcItemRow).join('')}</div>
+    ${choices ? `<div class="calc-choice-panel"><div class="calc-protocol-label">Уточните основание расчёта</div><div class="calc-choice-grid">${choices}</div></div>` : ''}
+    ${warnings}
+    ${feedbackList(compensation,'calc-feedback-info','Возмещение отдельно от штрафа')}
+    ${complete ? `<div class="calc-protocol-label">${escHtml(totalHeading)}</div><div class="calc-totals">${totals.join('') || '<p class="calc-note">Для этих статей числовое наказание не определено.</p>'}</div>` : '<div class="calc-feedback calc-feedback-warn">Уточните условия. Окончательный срок и штраф пока не определены.</div>'}
     <div class="calc-protocol-label">Строка для протокола</div>
-    <pre class="calc-protocol" id="calcProtocol">${escHtml(protocolLine())}</pre>
-    <div class="calc-controls">
-      <div class="calc-group">
-        <div class="calc-group-title">Смягчающие обстоятельства ${serverId() === 'nova-sa' ? '<span>(АК, ст. 3.3)</span>' : ''}</div>
-        ${MITIGATING.map((m, i) => `<label class="check"><input type="checkbox" data-mit="${i}"${calcFlags.mit && calcFlags.mit[i] ? ' checked' : ''}><span>${escHtml(m)}</span></label>`).join('')}
-        <label class="calc-pct">Скидка к сроку и штрафу
-          <select id="calcMitPct" aria-label="Процент смягчения">${pctOptions(calcFlags.mitPct)}</select>
-        </label>
-      </div>
-      <div class="calc-group">
-        <div class="calc-group-title">Рецидив</div>
-        <label class="check"><input type="checkbox" id="calcRec"${calcFlags.rec ? ' checked' : ''}><span>Совершение повторно / при рецидиве</span></label>
-        <label class="calc-pct">Надбавка к сроку и штрафу
-          <select id="calcRecPct" aria-label="Процент надбавки за рецидив">${pctOptions(calcFlags.recPct)}</select>
-        </label>
-        <p class="calc-note">В законодательстве сервера ${escHtml(s.label)} числовых коэффициентов за смягчающие и рецидив нет — это учёт обстоятельств при назначении. Проценты здесь — настройка под практику сервера; по умолчанию ничего не применяется.</p>
-      </div>
-    </div>`;
+    <pre class="calc-protocol" id="calcProtocol">${escHtml(protocol)}</pre>
+  `;
+  if (cp) cp.disabled = !complete || !protocol || Boolean(t.provisional);
 }
 
 function renderCalcAdmin(body) {
+  const notices = calcNoticesHtml();
   const cmdsTxt = serverId() === 'rmrp' ? '/demorgan, /ban, /mute и /warn' : '/jail, /mute, /ban и /warn';
   if (mode !== 'rules') {
-    body.innerHTML = `<div class="admin-notice">
+    body.innerHTML = notices + `<div class="admin-notice">
       <b>OOC-админка работает только во вкладке «Правила».</b>
       <p>Команды ${escHtml(cmdsTxt)} строятся по пунктам правил. Законы (УК, ДК, АК, УПК) считаются в IC-калькуляторе (только во вкладке «Законы»).</p>
       <button class="ghost" type="button" data-calc-goto-rules>Перейти во вкладку «Правила»</button>
@@ -1919,27 +1834,28 @@ function renderCalcAdmin(body) {
   }
   const rulesIdx = calcRulesIdx();
   if (!rulesIdx.length) {
-    body.innerHTML = `<div class="calc-empty">
+    body.innerHTML = notices + `<div class="calc-empty">
       <p><b>Нет отмеченных пунктов правил.</b> Отметьте статьи правил кнопкой «<b>+</b>» в списке правил, в поиске или в тексте документа — причина и срок подставятся сюда автоматически.</p>
     </div>`;
     return;
   }
-  body.innerHTML = `<div class="calc-protocol-label">Отмеченные пункты правил</div>
+  body.innerHTML = notices + `<div class="calc-protocol-label">Отмеченные пункты правил</div>
     <div class="calc-items rules-mini">${rulesIdx.map(calcItemRow).join('')}</div>
     ${adminBuilderHtml()}`;
 }
 
 
-function copyText(text) {
-  if (!text) return Promise.resolve(false);
+async function copyText(text) {
+  if (!text) return false;
   try {
-    if (window.api && api.copy) {
-      api.copy(text);
-      return Promise.resolve(true);
+    if (window.law && typeof api.copy === 'function') {
+      const res = await api.copy(text);
+      if (res !== false && res?.ok !== false) return true;
     }
   } catch {}
-  if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(text).then(() => true).catch(() => false);
-  return Promise.resolve(false);
+  try { if (navigator.clipboard?.writeText) { await navigator.clipboard.writeText(text); return true; } } catch {}
+  toast('Не удалось скопировать');
+  return false;
 }
 
 function openCalc() {
@@ -1947,8 +1863,9 @@ function openCalc() {
   else if (mode === 'laws') setCalcTab('punish');
   renderCalc();
   showPanel('calc');
+  if ($('calcScroll')) $('calcScroll').scrollTop = 0;
   updateCalcBadge();
-  qInput.focus();
+  $('calcBack')?.focus({preventScroll:true});
 }
 
 /* ------------------------------ таймер задержания ------------------------------ */
@@ -1958,7 +1875,7 @@ const TIMER_PROFILES = {
   'nova-sa': {
     deadlines: [{ sec: 3600, label: 'Срок задержания — не более 1 часа (ПК 5.2)' }],
     note:
-      'Пауза останавливает срок: в него не включаются ожидание адвоката и прокурора, конфиденциальная беседа, допрос и просмотр видео (ПК 5.2). КПЗ здесь ни при чём: по ст. 4.5 УК виновный помещается в КПЗ как в пенитенциарное учреждение — это время отбывания наказания, а не срок задержания. Комментарии законодателя: 1 месяц лишения свободы = 3 мин, 1 год = 30 мин, КПЗ — до 30 мин, Федеральная тюрьма — до 50 мин; розыск — 10 мин = 1★.',
+      'Пауза останавливает срок: в него не включаются ожидание адвоката и прокурора, конфиденциальная беседа, допрос и просмотр видео (ПК 5.2). КПЗ здесь ни при чём: по ст. 4.5 УК виновный помещается в КПЗ как в пенитенциарное учреждение — это время отбывания наказания, а не срок задержания. Комментарии законодателя: 1 месяц лишения свободы = 3 мин, 1 год = 30 мин, КПЗ — до 30 мин, Федеральная тюрьма — до 50 мин.',
     rightsLabel: 'Права задержанного — ПК 5.5',
     rightsTarget: { code: 'ПК', num: '5.5' },
     mirandaTarget: { code: 'ПК', num: '5.5' },
@@ -2701,10 +2618,13 @@ function bindMetaCardLinks() {
 }
 
 async function openArticle(id, num) {
+  const server = serverId();
   const data = await api.getArticle(id, num);
-  if (!data) return;
+  if (server !== serverId()) return;
+  if (!data) { toast("Статья не найдена или её номер неоднозначен"); return; }
   const { doc, article, html, notesHtml } = data;
   currentDoc = {
+    ...doc,
     id: doc.id,
     docTitle: doc.title,
     title: `${doc.title} — Статья ${article.num}`,
@@ -2725,13 +2645,12 @@ async function openArticle(id, num) {
   });
 
   const blocks = [];
-  const wanted = horizonWanted(article.term);
-  const puns = article.punishments && article.punishments.length ? article.punishments : article.punishment ? [article.punishment] : [];
+  const puns = article.requiresPart ? [] : article.punishments && article.punishments.length ? article.punishments : article.punishment ? [article.punishment] : [];
   if (puns.length) {
     blocks.push(`<div class="art-row punish">
       <span class="art-label">Наказание${puns.length > 1 ? 'я' : ''}</span>
       ${puns.map((p) => `<div class="art-value pun-item">${escHtml(p)}</div>`).join('')}
-      ${article.term ? `<div class="art-hint">≈ ${escHtml(article.term.text)} реального времени${article.term.source ? ` (${escHtml(article.term.source)})` : ''}${wanted ? ` · розыск ${escHtml(horizonWantedLabel(wanted))} (10 мин = 1★)` : ''}</div>` : ''}
+      ${article.term ? `<div class="art-hint">≈ ${escHtml(formatBounds(article.term.min,article.term.max,n=>n+' мин'))} реального времени${article.term.source ? ` (${escHtml(article.term.source)})` : ''}</div>` : ''}
     </div>`);
   }
   if (article.fine && !(article.punishment || '').includes(article.fine)) {
@@ -2748,7 +2667,7 @@ async function openArticle(id, num) {
     const label = banMode ? 'Запрет на госслужбу' : sprp ? 'Розыск по СПРП' : 'Розыск';
     let hint;
     if (banMode) {
-      hint = `Срок запрета: ${rule.banYears ?? '—'} лет${rule.banDays ? ` (${rule.banDays} дн.)` : ''} (УК 4.13)${wanted ? ` · розыск по сроку: ${horizonWantedLabel(wanted)} (10 мин = 1★)` : ''}`;
+      hint = `Срок запрета: ${rule.banYears ?? '—'} лет${rule.banDays ? ` (${rule.banDays} дн.)` : ''} (УК 4.13)`;
     } else if (sprp) {
       hint = `${SPRP_DECODE}. ${article.stars}★ — приоритет розыска: чем больше звёзд, тем выше приоритет.`;
     } else {
@@ -2767,9 +2686,11 @@ async function openArticle(id, num) {
       <span class="code-badge code-${escHtml(badge.cls)}" title="${escHtml(badge.label || badge.text)}">${escHtml(badge.text)}</span>
       <span class="art-num">Статья ${escHtml(article.num)}</span>
       ${article.tag ? `<span class="art-tag">${escHtml(article.tag)}</span>` : ''}
-      ${(['УК', 'ДК', 'АК', 'УПК'].includes(doc.code) || doc.docType === 'rules') ? `<button id="calcArtBtn" class="ghost small${inCalc(doc.id, article.num) ? ' in' : ''}" type="button" title="Отметить статью для калькулятора наказания">${inCalc(doc.id, article.num) ? '✓ В калькуляторе' : '+ Калькулятор'}</button>` : ''}
+      ${(['УК', 'ДК', 'АК', 'УПК'].includes(doc.code) || doc.docType === 'rules') ? `<button id="calcArtBtn" class="ghost small${inCalc(doc.id, articleIdentity(article)) ? ' in' : ''}" type="button" title="Отметить статью для калькулятора наказания">${inCalc(doc.id, articleIdentity(article)) ? '✓ В калькуляторе' : '+ Калькулятор'}</button>` : ''}
     </div>
     ${article.chapter ? `<div class="art-chapter">${escHtml(article.chapter)}</div>` : ''}
+    ${article.requiresPart ? '<div class="calc-feedback calc-feedback-warn">Наказание зависит от части статьи. Уточните часть при расчёте.</div>' : ''}
+    ${article.status && article.status !== 'current' ? '<div class="calc-feedback calc-feedback-warn">Статус статьи отличается от действующей; проверьте исходный документ.</div>' : ''}
     ${blocks.length ? `<div class="art-blocks">${blocks.join('')}</div>` : ''}
   </div>`;
 
@@ -2796,8 +2717,9 @@ async function openArticle(id, num) {
 }
 
 async function openDoc(id, article) {
+  const server = serverId();
   const doc = await api.getDoc(id);
-  if (!doc) return;
+  if (!doc || server !== serverId()) return;
   currentDoc = { ...doc, article: article || null };
   inLawBtn.hidden = true;
   docTitle.textContent = doc.title;
@@ -3008,7 +2930,8 @@ $('docFindPrev')?.addEventListener('click', () => stepDocFind(-1));
 $('docFindNext')?.addEventListener('click', () => stepDocFind(1));
 
 function jumpToArticle(root, article) {
-  const direct = root.querySelector(`[data-num="${String(article).replace(/"/g, '')}"]`);
+  const direct = [...root.querySelectorAll("[data-article-id]")].find((el) => el.dataset.articleId === String(article))
+    || [...root.querySelectorAll("[data-num]")].find((el) => el.dataset.num === String(article));
   if (direct) {
     direct.classList.add('flash-block');
     direct.scrollIntoView({ block: 'center' });
@@ -3260,6 +3183,7 @@ qInput.addEventListener('keydown', (e) => {
     } else {
       api.hide();
     }
+    e.stopPropagation();
   }
 });
 
@@ -3287,7 +3211,7 @@ docBody.addEventListener('click', (e) => {
   const b = e.target.closest('[data-calc-doc]');
   if (!b) return;
   e.stopPropagation();
-  const art = currentDoc && currentDoc.articles ? currentDoc.articles.find((a) => String(a.num) === b.dataset.calcNum) : null;
+  const art = currentDoc && currentDoc.articles ? currentDoc.articles.find((a) => articleIdentity(a) === b.dataset.calcArticleId) : null;
   if (art && currentDoc) toggleCalc(entryFromArticle(currentDoc, art));
 });
 
@@ -3310,14 +3234,14 @@ $('mirandaCopy')?.addEventListener('click', async () => {
 $('calcReset')?.addEventListener('click', resetCalc);
 $('calcCopy')?.addEventListener('click', async () => {
   if (calcTab === 'admin') {
-    if (await copyText(adminLine())) toast('Команда скопирована');
+    const v = buildAdmin();
+    if (v.ok && await copyText(v.command)) toast('Команда скопирована');
     return;
   }
   const line = protocolLine();
-  if (!line) {
-    toast('Калькулятор пуст — отметьте статьи УК кнопкой «+»');
-    return;
-  }
+  if (mode !== 'laws') return;
+  const t = calcTotals();
+  if (!t.complete || t.provisional || !line) { toast('Сначала уточните условия и актуальность политики'); return; }
   if (await copyText(line)) toast('Строка для протокола скопирована');
 });
 $('calcTabPunish')?.addEventListener('click', () => {
@@ -3331,6 +3255,8 @@ $('calcTabAdmin')?.addEventListener('click', () => {
 
 /* Калькулятор: делегирование на контейнер тела панели. */
 $('calcBody')?.addEventListener('click', async (e) => {
+  if (e.target.closest('[data-calc-dismiss]')) { calcNotices = []; saveCalcNotices(); renderCalc(); return; }
+  if (e.target.closest('[data-calc-revalidate]')) { await revalidateCalcState(); return; }
   const searchBtn = e.target.closest('[data-calc-search]');
   if (searchBtn) {
     const q = searchBtn.dataset.calcSearch;
@@ -3352,6 +3278,12 @@ $('calcBody')?.addEventListener('click', async (e) => {
     openCalc();
     return;
   }
+  const source = e.target.closest('[data-calc-open]');
+  if (source) {
+    const entry = calcItems[Number(source.dataset.calcOpen)];
+    if (entry) await openArticle(entry.docId, entry.articleId || entry.num);
+    return;
+  }
   const rem = e.target.closest('[data-calc-remove]');
   if (rem) {
     const entry = calcItems[Number(rem.dataset.calcRemove)];
@@ -3360,13 +3292,14 @@ $('calcBody')?.addEventListener('click', async (e) => {
   }
   /* сброс и копирование строки — кнопки в шапке панели калькулятора */
   if (e.target.closest('#adminCopyBtn')) {
-    if (await copyText(adminLine())) toast('Команда скопирована');
+    const v = buildAdmin();
+    if (v.ok && await copyText(v.command)) toast('Команда скопирована');
     return;
   }
   const sug = e.target.closest('[data-admin-suggest]');
   if (sug) {
     const r = suggestRange(adminState.cmd);
-    if (r) {
+    if (r && Number.isFinite(r[sug.dataset.adminSuggest])) {
       const which = sug.dataset.adminSuggest === 'max' ? 'max' : 'min';
       adminState.term = String(r[which]);
       saveAdmin();
@@ -3388,43 +3321,42 @@ $('calcBody')?.addEventListener('change', (e) => {
       renderCalc();
       return;
     }
+    if (key === 'cmd' && adminState[key] !== adm.value) adminState.term = '';
     adminState[key] = adm.value;
     saveAdmin();
+    if (key === 'cmd') { renderCalc(); return; }
     /* подсказки мин/макс и видимость рядов обновляет refreshAdminPreview */
     refreshAdminPreview();
     return;
   }
-  const mit = e.target.closest('[data-mit]');
-  if (mit) {
-    calcFlags.mit = calcFlags.mit || {};
-    calcFlags.mit[mit.dataset.mit] = mit.checked;
-    saveCalcFlags();
-    renderCalc();
-    return;
+  const adminOption = e.target.closest('[data-admin-option-key]');
+  if (adminOption) {
+    const map = (calcOptions.adminChoices[adminState.cmd] ||= {});
+    if (adminOption.value) map[adminOption.dataset.adminOptionKey] = adminOption.value; else delete map[adminOption.dataset.adminOptionKey];
+    adminState.term = ''; saveAdmin(); saveCalcOptions(); renderCalc(); return;
   }
-  if (e.target.id === 'calcRec') {
-    calcFlags.rec = e.target.checked;
-    saveCalcFlags();
+  const choice = e.target.closest('[data-calc-choice-field]');
+  if (choice) {
+    const key = choice.dataset.calcChoiceKey, field = choice.dataset.calcChoiceField;
+    const value = choice.value === '' ? undefined : choice.type === 'number' ? choice.valueAsNumber : choice.value;
+    const dest = key === '@global' ? calcOptions : (calcOptions.itemChoices[key] ||= {});
+    if (field === 'partId' && dest[field] !== value) {
+      for (const k of Object.keys(dest)) delete dest[k];
+    } else if (field === 'mode' && dest[field] !== value) {
+      delete dest.amount; delete dest.quantity;
+    }
+    if (value === undefined || (choice.type === 'number' && (!Number.isFinite(value) || !choice.validity.valid))) delete dest[field];
+    else dest[field] = value;
+    saveCalcOptions();
     renderCalc();
-    return;
-  }
-  if (e.target.id === 'calcMitPct') {
-    calcFlags.mitPct = Number(e.target.value);
-    saveCalcFlags();
-    renderCalc();
-    return;
-  }
-  if (e.target.id === 'calcRecPct') {
-    calcFlags.recPct = Number(e.target.value);
-    saveCalcFlags();
-    renderCalc();
+    [...document.querySelectorAll('[data-calc-choice-field]')].find(el=>el.dataset.calcChoiceKey===key&&el.dataset.calcChoiceField===field)?.focus({preventScroll:true});
   }
 });
 $('calcBody')?.addEventListener('input', (e) => {
   const f = e.target.closest('[data-admin]');
   if (!f) return;
   const key = f.dataset.admin;
-  if (key === 'byOn' || key === 'rtOn') return;
+  if (key === 'byOn' || key === 'rtOn' || f.tagName === 'SELECT') return;
   adminState[key] = f.value;
   saveAdmin();
   refreshAdminPreview();
@@ -3528,7 +3460,7 @@ histBody.addEventListener('click', (e) => {
 });
 $('inLawBtn').addEventListener('click', () => {
   if (currentDoc && currentDoc.id && currentDoc.article) {
-    openDoc(currentDoc.id, currentDoc.article.num);
+    openDoc(currentDoc.id, articleIdentity(currentDoc.article));
   }
 });
 paletteRow.addEventListener('click', (e) => {
@@ -3614,14 +3546,15 @@ document.addEventListener('keydown', (e) => {
     }
     return;
   }
+  if (e.defaultPrevented || e.target.closest('button, input, select, textarea, a, [contenteditable], [role=button]')) return;
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-    if (!docView.hidden || !historyView.hidden || !wikiView.hidden) return;
+    if (panelOpen() || !docView.hidden || !historyView.hidden || !wikiView.hidden) return;
     e.preventDefault();
     moveActive(e.key === 'ArrowDown' ? 1 : -1);
     return;
   }
   if (e.key === 'Enter' && document.activeElement !== qInput) {
-    if (!wikiView.hidden) return;
+    if (panelOpen() || !wikiView.hidden || !docView.hidden || !historyView.hidden) return;
     e.preventDefault();
     openActive();
     return;
@@ -3780,6 +3713,7 @@ async function reloadServerState(fallbackId) {
   currentDoc = null;
   resetServerTools();
   loadCalcState();
+  await revalidateCalcState();
   applyTimerProfile();
   setHotkeyLabels();
   updateCalcBadge();
@@ -3859,9 +3793,7 @@ settingsPop.addEventListener('keydown', (e) => {
   }
 });
 
-settingsPop.addEventListener('scroll', () => {
-  if (serverMenuOpen) closeServerMenu();
-});
+// Меню расположено внутри прокручиваемых настроек; не закрываем при авто-прокрутке к пункту.
 window.addEventListener('resize', () => {
   if (serverMenuOpen) closeServerMenu();
 });
@@ -3881,6 +3813,7 @@ async function init() {
   INFO = state.info || { count: DOCS.length, updated: '' };
   SETTINGS = state.settings || SETTINGS;
   loadCalcState();
+  await revalidateCalcState();
   applyTimerProfile();
   setHotkeyLabels();
   applyAppearance();
