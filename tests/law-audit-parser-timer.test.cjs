@@ -200,3 +200,41 @@ test('subtimer displays true countdown, task-specific activity and meaningful co
   const late=h.get('subTimerDisplay("lawyer",SUB_DEFS.lawyer,subs.lawyer)');
   assert.equal(late.clock,'+00:01');assert.equal(late.over,true);
 });
+
+test('New Era private lawyer uses one phone call; confirmed arrival timer starts at END of call',()=>{
+  const h=clockHarness('nova-newera');
+  h.run('subAction("privateLawyer","start")');
+  assert.equal(h.run('subs.phone.phase'),'call');
+  assert.equal(h.run('subs.privateLawyer.phase'),'idle');
+  h.advance(30);h.run('subAction("privateLawyer","start")');
+  assert.equal(h.run('subs.privateLawyer.confirmed'),true);
+  assert.equal(h.run('subs.privateLawyer.phase'),'idle');
+  h.advance(10);h.run('subAction("privateLawyer","arrive")');
+  assert.equal(h.run('subs.phone.phase'),'done');
+  assert.equal(h.run('subs.privateLawyer.phase'),'call');
+  assert.equal(h.run('subs.privateLawyer.t0===subs.phone.endedAt'),true);
+  assert.equal(h.run('subPhaseSec(subs.privateLawyer)'),0);
+  h.advance(59);h.run('subAction("privateLawyer","arrive")');
+  assert.equal(h.run('subs.privateLawyer.phase'),'done');
+  h.run('subAction("phone","reset"); subAction("phone","start")');
+  assert.equal(h.run('subs.phone.phase'),'done'); // no second phone call within same detention
+});
+test('Confirm accepted private counsel after call; countdown is backdated to actual end, not reset',()=>{
+  const h=clockHarness('nova-newera');
+  h.run('subAction("phone","start")');h.advance(80);h.run('subAction("phone","arrive")');
+  h.advance(120);h.run('subAction("privateLawyer","start")');
+  assert.equal(h.run('subPhaseSec(subs.privateLawyer)'),120);
+  h.advance(480);h.run('subAction("privateLawyer","unavailable")');
+  assert.equal(h.run('subs.privateLawyer.outcome'),'noArrival');
+  assert.match(h.get('subTimerDisplay("privateLawyer",SUB_DEFS.privateLawyer,subs.privateLawyer)').hint,/процедура продолжается/);
+});
+test('Actual no-answer and confirmed unavailable decisions end the proper sub-timer without fictitious arrival',()=>{
+  const h=clockHarness('nova-newera');
+  h.run('subAction("lawyer","start")');h.advance(180);h.run('subAction("lawyer","unavailable")');
+  assert.equal(h.run('subs.lawyer.outcome'),'noResponse');
+  assert.match(h.get('subTimerDisplay("lawyer",SUB_DEFS.lawyer,subs.lawyer)').hint,/процедура продолжается/);
+  h.run('startSubGroup("regular")');h.advance(5);h.run('subAction("prosecutor","unavailable")');
+  assert.equal(h.run('subs.prosecutor.outcome'),'unavailable');
+  assert.match(h.get('subTimerDisplay("prosecutor",SUB_DEFS.prosecutor,subs.prosecutor)').hint,/освободить/);
+  assert.equal(h.run('subs.boss.phase'),'call');
+});

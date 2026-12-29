@@ -2204,7 +2204,7 @@ const TIMER_PROFILES = {
     jointCall: true,
     subs: {
       lawyer: { title: 'Государственный адвокат', art: 'ПК 2.4 ч. 2 п. 1', callSec: 180, arriveSec: 600, fromRequest: false, callName: 'ответа адвоката', arriveName: 'прибытия адвоката' },
-      privateLawyer: { title: 'Частный адвокат', art: 'ПК 2.4 ч. 2 п. 2.1', callSec: 600, single: true, callName: 'прибытия после окончания звонка', startLabel: 'Звонок завершён', doneLabel: 'Прибыл' },
+      privateLawyer: { title: 'Частный адвокат', art: 'ПК 2.4 ч. 2 п. 2.1', callSec: 600, single: true, callName: 'прибытия после окончания звонка', startLabel: 'Позвонить адвокату', doneLabel: 'Прибыл' },
       prosecutor: { title: 'Прокурор / ОГП', art: 'ПК 2.4 ч. 3', callSec: 600, arriveSec: 600, fromRequest: false, callName: 'ответа ОГП', arriveName: 'прибытия ОГП' },
       boss: { title: 'Руководство', art: 'ПК 2.4 ч. 3', callSec: 600, arriveSec: 600, fromRequest: false, callName: 'ответа руководства', arriveName: 'прибытия руководства' },
       phone: { title: 'Телефонный звонок', art: 'ПК 2.7 ч. 2 п. 1', callSec: 180, single: true, callName: 'окончания звонка', startLabel: 'Начать звонок', doneLabel: 'Завершить' },
@@ -2474,7 +2474,7 @@ function resetTimer() {
 /* ----------------------- подтаймеры вызовов ----------------------- */
 
 function newSub() {
-  return { phase: 'idle', t0: 0, bank: 0, reqT0: 0, reqBank: 0, firstReqTs: null, firedCall: false, firedArrive: false, lateCall: false, lateFinish: false };
+  return { phase: 'idle', t0: 0, bank: 0, reqT0: 0, reqBank: 0, firstReqTs: null, firedCall: false, firedArrive: false, lateCall: false, lateFinish: false, endedAt: null, confirmed: false, outcome: '' };
 }
 
 const subs = {};
@@ -2519,11 +2519,23 @@ function subTimerDisplay(key,d,s) {
   const limit=fmtClock(d.callSec);
   const countdown=remain=>remain<0?'+'+fmtClock(-remain):fmtClock(remain);
   if(s.phase==='idle'){
+    if(key==='privateLawyer'&&s.confirmed&&subs.phone?.phase==='call')
+      return {clock:'',phase:'Адвокат принял вызов',hint:'10 минут на прибытие начнутся после окончания звонка.',over:false};
     const hint=d.single?(key==='privateLawyer'?'Прибытие после звонка · '+limit:key==='lawyer'||key==='immuneProsecutor'||key==='immuneBoss'?'Прибытие · '+limit:'Лимит · '+limit)
       :Number.isFinite(d.arriveSec)?'Ответ '+limit+' · прибытие '+fmtClock(d.arriveSec):'Ответ '+limit+' · прибытие без отдельного лимита';
     return {clock:'',phase:'',hint,over:false};
   }
   if(s.phase==='done'){
+    if(s.outcome==='noResponse'||s.outcome==='noArrival'||s.outcome==='unavailable') {
+      const status=s.outcome==='noResponse'?'Ответ не поступил':s.outcome==='noArrival'?'Не прибыл':'Недоступен';
+      let hint='Проверьте порядок дальнейших действий по '+d.art+'.';
+      if(serverId()==='nova-newera'){
+        if(key==='lawyer'||key==='privateLawyer')hint='Право на адвоката реализовано; процедура продолжается (ПК 2.4 ч. 2).';
+        else if(key==='prosecutor')hint='Госслужащего освободить, направить обращение в ОГП (ПК 2.4 ч. 3).';
+        else if(key==='boss')hint='Прокурор уведомляет руководство (ПК 2.4 ч. 3).';
+      }
+      return {clock:fmtClock(subReqSec(s)),phase:status,hint,over:true};
+    }
     const over=s.lateCall||s.lateFinish;
     return {clock:fmtClock(subReqSec(s)),phase:messages.done||(d.doneLabel==='Завершить'?'Завершено':d.doneLabel||'Прибыл(а)'),hint:over?'Срок пропущен — проверить правовые последствия.':'Фактическое время',over};
   }
@@ -2543,9 +2555,10 @@ function subTimerHtml(key) {
     <div class="sub-head"><b>${escHtml(d.title)}</b><span class="sub-art">${escHtml(d.art)}</span><span class="sub-clock" hidden></span></div>
     <div class="sub-phase" hidden></div>
     <div class="sub-actions">
-      <button class="ghost small" data-sub-act="start" data-sub="${key}" type="button" title="Запустить: ${escHtml(d.title)}">${escHtml(d.startLabel || 'Вызов')}</button>
-      <button class="ghost small" data-sub-act="accept" data-sub="${key}" type="button" title="Зафиксировать ответ / явку" hidden>${escHtml(d.acceptLabel || 'Приняли вызов')}</button>
+      <button class="ghost small" data-sub-act="start" data-sub="${key}" type="button" title="Запустить: ${escHtml(d.title)}"> ${escHtml(d.startLabel || 'Вызвать')}</button>
+      <button class="ghost small" data-sub-act="accept" data-sub="${key}" type="button" title="Зафиксировать ответ / явку" hidden>${escHtml(d.acceptLabel || 'Принял вызов')}</button>
       <button class="ghost small" data-sub-act="arrive" data-sub="${key}" type="button" title="Зафиксировать результат" hidden>${escHtml(d.doneLabel || 'Прибыл')}</button>
+      <button class="ghost small" data-sub-act="unavailable" data-sub="${key}" type="button" hidden>Нет ответа</button>
       <button class="ghost small" data-sub-act="reset" data-sub="${key}" type="button" title="Только новый независимый эпизод; повторный вызов не продлевает срок" hidden>Сброс</button>
     </div>
     <div class="sub-hint"></div>
@@ -2571,13 +2584,34 @@ function updateSubTimers() {
     const bAccept = btn('accept');
     const bArrive = btn('arrive');
     const bReset = btn('reset');
+    const bNo = btn('unavailable');
     if (bStart) {
       bStart.hidden = s.phase !== 'idle';
-      bStart.textContent = d.startLabel || 'Вызов';
+      bStart.textContent = d.startLabel || 'Вызвать';
+      if(key==='privateLawyer'&&s.phase==='idle'){
+        const phone=subs.phone;
+        bStart.hidden=Boolean(s.confirmed&&phone?.phase==='call');
+        if(phone?.phase==='call')bStart.textContent='Адвокат принял вызов';
+        if(phone?.phase==='done')bStart.textContent='Подтвердить принятый вызов';
+      }
     }
     if (bAccept) bAccept.hidden = s.phase !== 'call' || d.single === true;
-    if (bArrive) bArrive.hidden = s.phase !== 'arrive' && !(s.phase === 'call' && (d.single || d.allowDirectArrival));
-    if (bReset) bReset.hidden = s.phase === 'idle';
+    if (bArrive) {
+      bArrive.hidden = s.phase !== 'arrive' && !(s.phase === 'call' && (d.single || d.allowDirectArrival));
+      bArrive.textContent=d.doneLabel||'Прибыл';
+      if(key==='privateLawyer'&&s.phase==='idle'&&s.confirmed&&subs.phone?.phase==='call'){
+        bArrive.hidden=false;bArrive.textContent='Завершить звонок';
+      }
+    }
+    if(bNo){
+      const waiting=!['phone','consult','boloVideo','immunityTotal'].includes(key);
+      const elapsed=s.phase==='call'?subPhaseSec(s):s.phase==='arrive'?subUsedSec(key):0;
+      const timedOut=s.phase==='call'?elapsed>=d.callSec:s.phase==='arrive'&&Number.isFinite(d.arriveSec)&&elapsed>=d.arriveSec;
+      const canUnavailable=serverId()==='nova-newera'&&['lawyer','prosecutor','boss'].includes(key)&&subActive(s);
+      bNo.hidden=!(waiting&&subActive(s)&&(timedOut||canUnavailable));
+      bNo.textContent=timedOut?(s.phase==='arrive'||d.single?'Не прибыл':'Нет ответа'):(key==='lawyer'?'Нет свободных':'Не приедет');
+    }
+    if (bReset) bReset.hidden = s.phase === 'idle' || (serverId()==='nova-newera'&&key==='phone');
   });
 }
 
@@ -2613,6 +2647,21 @@ function subAction(key, act, actionTime = Date.now()) {
   const d = SUB_DEFS[key];
   if (!s || !d) return;
   const now = actionTime;
+  // Private counsel uses the single actual telephone call. No arrival timer
+  // before the player confirms counsel accepted, and countdown starts at call end.
+  if(serverId()==='nova-newera'&&key==='privateLawyer'&&s.phase==='idle'){
+    const phone=subs.phone;
+    if(act==='start'){
+      if(phone?.phase==='idle'){subAction('phone','start',now);return;}
+      if(phone?.phase==='call'){s.confirmed=true;toast('Частный адвокат принял вызов. Завершите телефонный звонок.');updateSubTimers();return;}
+      if(phone?.phase==='done'&&phone.endedAt!=null){
+        const ns=newSub();ns.phase='call';ns.t0=phone.endedAt;ns.reqT0=phone.endedAt;ns.firstReqTs=phone.endedAt;ns.confirmed=true;
+        subs[key]=ns;ensureSubTicker();toast('Частный адвокат: 10 минут с момента окончания звонка.');subTick();return;
+      }
+      return;
+    }
+    if(act==='arrive'&&s.confirmed&&phone?.phase==='call'){subAction('phone','arrive',now);return;}
+  }
   if (act === 'start' && s.phase === 'idle') {
     subs[key] = newSub();
     const ns = subs[key];
@@ -2635,13 +2684,24 @@ function subAction(key, act, actionTime = Date.now()) {
     s.lateFinish = s.phase === 'call' ? subPhaseSec(s) > d.callSec : Number.isFinite(d.arriveSec) && subUsedSec(key) > d.arriveSec;
     s.bank = subPhaseSec(s);
     s.reqBank = subReqSec(s);
-    s.phase = 'done';
+    s.phase = 'done';s.endedAt=now;
     toast(`${subTaskLabels(key).done || `${d.title}: ${d.doneLabel==='Завершить'?'Завершено':d.doneLabel || 'прибыл(а)'}`} · ${fmtClock(s.reqBank)} (${d.art})`);
+    if(serverId()==='nova-newera'&&key==='phone'&&subs.privateLawyer?.confirmed&&subs.privateLawyer.phase==='idle')
+      subAction('privateLawyer','start',now);
+  } else if(act==='unavailable'&&subActive(s)&&!['phone','consult','boloVideo','immunityTotal'].includes(key)){
+    const elapsed=s.phase==='call'?subPhaseSec(s):subUsedSec(key);
+    const timedOut=s.phase==='call'?elapsed>=d.callSec:Number.isFinite(d.arriveSec)&&elapsed>=d.arriveSec;
+    const allowedEarly=serverId()==='nova-newera'&&['lawyer','prosecutor','boss'].includes(key);
+    if(!timedOut&&!allowedEarly)return;
+    s.outcome=timedOut?(s.phase==='arrive'||d.single?'noArrival':'noResponse'):'unavailable';
+    s.bank=subPhaseSec(s);s.reqBank=subReqSec(s);s.phase='done';s.endedAt=now;
+    toast(subTimerDisplay(key,d,s).hint);
   } else if (act === 'reset') {
+    if(serverId()==='nova-newera'&&key==='phone'&&s.phase!=='idle')return;
     subs[key] = newSub();
   }
   updateSubTimers();
-  if (act === 'arrive' || act === 'reset') subTick();
+  if (act === 'arrive' || act === 'reset' || act==='unavailable') subTick();
 }
 
 function subGroupKeys(kind) {
