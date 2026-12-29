@@ -41,3 +41,17 @@ test('Only independent accepted charges are present for the protocol; general no
   assert.deepEqual(t.excludedItems.map(x=>x.key),[gen.id,proc.id]);
   assert.equal(calc('rmrp',[gen,proc]).complete,false);
 });
+
+test('Horizon default episode is distinct from explicitly added second episode; exempt charge excluded',()=>{
+  const a=item('nova-sa','bundle.json','411156','12','ДК'),b=item('nova-sa','bundle.json','411156','13','ДК','2');
+  const t=calc('nova-sa',[a,b]);assert.equal(t.fineMax,40000);
+  const released=calc('nova-sa',[a],{itemChoices:{[a.id]:{registrationException:'yes'}}});
+  assert.equal(released.complete,true);assert.equal(released.hasFine,false);
+  assert.deepEqual(released.acceptedKeys,[]);assert.deepEqual(released.noChargeKeys,[a.id]);
+});
+test('New Era negative factual condition resolves without a punishable charge or protocol entry',()=>{
+  const a=item('nova-newera','nova-newera/bundle.json','412044','43','ДК');
+  const t=calc('nova-newera',[a],{itemChoices:{[a.id]:{markingDanger:'no'}}});
+  assert.equal(t.complete,true);assert.equal(t.hasFine,false);assert.deepEqual(t.acceptedKeys,[]);
+  assert.deepEqual(t.noChargeKeys,[a.id]);
+});
