@@ -1,9 +1,9 @@
 /* Pure IC calculation. No DOM, storage or network. The caller provides parsed
    articles and explicit choices; legal alternatives are not guessed. */
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory();
-  else root.RPCalcEngine = factory();
-})(typeof globalThis === 'object' ? globalThis : this, function () {
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./rmrp-ic.js'));
+  else root.RPCalcEngine = factory(root.RPRmrpIC);
+})(typeof globalThis === 'object' ? globalThis : this, function (rmrpIC) {
   'use strict';
   const own = (o, k) => Object.prototype.hasOwnProperty.call(o || {}, k);
   const finite = (n) => n != null && n !== '' && Number.isFinite(Number(n));
@@ -150,6 +150,8 @@
     };
     if (!p || p.id !== id) { error('Нет подтверждённого профиля законодательства сервера. Расчёт невозможен.'); out.complete=false; return out; }
     const criminal=p.criminal || {};
+    const rmrp=id==='rmrp'&&rmrpIC?rmrpIC.create({options,items,out,ask,numberAsk,info,warn,error}):null;
+    if(id==='rmrp'&&!rmrp){error('Модуль RMRP недоступен.');out.complete=false;return out;}
     const choiceMap=options.itemChoices || {};
     const acc=[];
     const horizon=id==='nova-sa';
@@ -200,7 +202,7 @@
         }
         sharedSanctions.add(group);
       }
-      const choice={...(item.choice || {}),...(choiceMap[key] || choiceMap[String(item.docId)+'#'+String(item.num)] || {})};
+      const choice={...(item.choice || {}),...(choiceMap[key] || (!episodeKey(item)?choiceMap[String(item.docId)+'#'+String(item.num)]:null) || {})};
       const invalid=Object.entries({mode:['custody','fine','both','other','compensation','deal'],stage:['completed','attempt','preparation'],recurrence:['first','repeat'],specialDoubling:['yes','no'],adminAggravating:['yes','no'],refusedWarning:['yes','no'],conditionConfirmed:['yes','no'],additionalCustody:['yes','no'],jurisdiction:['regional','federal']}).find(([field,allowed])=>choice[field]!=null&&choice[field]!==''&&!allowed.includes(choice[field]));
       if(invalid){error(label+': недопустимое значение выбора '+invalid[0]+'.');continue;}
       const baseText=[item.title,item.heading,item.status,item.punishment].filter(Boolean).join(' ');
@@ -301,7 +303,7 @@
       const providedStars=Math.max(0,Number(chosen.stars)||0);
       let stars=id==='nova-newera'&&code==='УК'&&policy&&typeof policy.deriveStars==='function' ? (policy.deriveStars(id,sentence&&sentence.max,providedStars)||0) : providedStars;
       const replacementFine=code==='УК'&&prison&&Array.isArray(criminal.fineBands)?readRange(criminal.fineBands[stars]):null;
-      let mode=choice.mode || '', fixedChoice=horizon&&code==='УК'&&hNum==='10.8';
+      let mode=choice.mode || '', fixedChoice=horizon&&code==='УК'&&hNum==='10.8', payer='person';
       const pendingEraMeasures=[];
       if(id==='nova-newera'){
         const restricted=eraRestrictedActors(chosen.tag || item.tag) || ap.actors || null;
@@ -441,6 +443,11 @@
           if(mode!=='custody'){error(label+': недопустимая мера.');continue;}
           fixedChoice=true;
         }
+      }
+      if(rmrp){
+        const prep=rmrp.prep({item,chosen,key,label,code,choice,fine,sentence,term,prison,administrative,mode,fixedChoice,raw});
+        if(prep.skip){if(prep.exempt)out.noChargeKeys.push(key);continue;}
+        ({fine,sentence,term,prison,administrative,mode,fixedChoice,payer}=prep);
       }
       if(id==='nova-newera'&&['АК','ДК'].includes(code)){
         let repeatSensitive=ap.condition==='repeat';
@@ -582,6 +589,10 @@
         if (mode==='compensation'||otherAlternative) {info(label+': выбрана качественная мера; денежный штраф и срок не начислены.');out.acceptedKeys.push(key);}
         else warn(label+': достоверная числовая санкция не распознана, проверьте текст статьи.');
         if (!(mode==='compensation'||otherAlternative)) out.unresolved.push(key+':sanction');
+        else if(rmrp){
+          rmrp.qualitative({item,chosen,key,label,code,mode,raw,choice});
+          (out.acceptedKeys ||= []).push(key);
+        }
         continue;
       }
       if (!['custody','fine','both'].includes(mode)) {error(label+': неизвестный вид наказания.'); continue;}
@@ -686,6 +697,8 @@
         fine=range(Number(choice.amount),Number(choice.amount));
       }
       if(mirage&&fine&&code==='АК'&&actor==='court')ask(key,'exceptionalMitigation',label+': исключительное смягчение судом (АК 3.6 ч.4)',[{id:'no',label:'Нет'},{id:'yes',label:'Да'}],choice.exceptionalMitigation||'no',false);
+      if(rmrp) ({fine,term}=rmrp.adjustAdmin({item,chosen,key,label,code,choice,fine,term,scale,range,finite}));
+      else if(choice.specialDoubling==='yes') {error(label+': удвоение применяется только к штрафу госслужащего по главе IX КоАП RMRP.');continue;}
       // Optional explicit amount must remain in the statutory bounds, never
       // use percentage multipliers. A missing minimum is not zero.
       if(fine&&choice.amount!=null&&choice.amount!==''&&!finite(choice.amount)){error(label+': сумма должна быть числом.');continue;}
@@ -737,7 +750,8 @@
         if(code==='АК'&&n==='46')eraMeasure(key,label,'Без права на выход под залог.');
         if(code==='УК'&&n==='9.4'&&String(chosen.label||'').includes('2'))eraMeasure(key,label,'Кандидат при доказанной причастности подлежит снятию с выборов.',false);
       }
-      acc.push({key,label,code,num:String(item.num||''),episodeId:episodeKey(item),tag:metadata,chapter:String(chosen.chapter||''),mode,term,sentence,fine,stars:s,administrative,jurisdiction,choiceJurisdiction:choice.jurisdiction||''});
+      if(rmrp)rmrp.reviewAuthority({item,chosen,key,label,code,mode,fine,sentence,term,choice});
+      acc.push({key,label,code,num:String(item.num||''),episodeId:episodeKey(item),tag:metadata,chapter:String(chosen.chapter||''),mode,term,sentence,fine,stars:s,administrative,jurisdiction,choiceJurisdiction:choice.jurisdiction||'',...(rmrp?{payer}:{})});
     }
     out.items=acc;
     const uk=acc.filter(x=>x.code==='УК');
@@ -824,7 +838,7 @@
     }
     out.statutorySentence=ukSentence;
     if(uk.length) setBC('УК',ukTerm,ukSentence,ukFine,activeUK.map(x=>x.stars));
-    if(admin.length) setBC('АК',adminTerm,combine(admin.map(x=>x.administrative?null:x.sentence),'sum'),combine(admin.map(x=>x.fine),'sum'),admin.map(x=>x.stars));
+    if(admin.length) setBC('АК',adminTerm,combine(admin.map(x=>x.administrative?null:x.sentence),'sum'),rmrp?rmrp.adminFine(admin,acc,combine):combine(admin.map(x=>x.fine),'sum'),admin.map(x=>x.stars));
     const road=acc.filter(x=>x.code==='ДК'), roadCP=codePolicy(policy,p,id,'ДК');
     if(mirage&&road.length){
       if(new Set(road.map(x=>String(x.num).split('.')[0])).size>=3)measure('@global','ДК 1.20','При трёх и более различных статьях возможно изъятие водительской лицензии.',false,articleRef('ДК','1.20'));
@@ -937,6 +951,7 @@
       ask('@global','showRecurrence','Учитывать фактическую повторность?', [{id:'no',label:'Базовый состав'},{id:'yes',label:'Показать уточнения по повторности'}],options.showRecurrence||'no',false);
       ask('@global','showStage','Уточнить стадию преступления?', [{id:'no',label:'Базовый состав'},{id:'yes',label:'Показать стадию'}],options.showStage||'no',false);
     }
+    if(rmrp)rmrp.finish();
     // Policy notes are informational, not guessed computational rules.
     if(Array.isArray(p.warnings)) for(const w of p.warnings) if(typeof w==='string') warn(w);
     out.warnings=uniq(out.warnings);out.errors=uniq(out.errors);out.info=uniq(out.info);out.unresolved=uniq(out.unresolved);
