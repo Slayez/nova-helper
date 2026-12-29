@@ -364,7 +364,7 @@
         if(code==='УК'&&['12.8','12.8.1','13.1','13.2'].includes(num)){
           ask(key,'voluntaryHandover',label+': добровольная сдача до изъятия (УК 5.9)',[{id:'no',label:'Нет'},{id:'yes',label:'Да'}],choice.voluntaryHandover||'no',false);
           if(choice.voluntaryHandover&&!['yes','no'].includes(choice.voluntaryHandover)){error(label+': неверное условие сдачи.');continue;}
-          if(choice.voluntaryHandover==='yes'){measure(key,label,'Освобождение от ответственности по этой статье (УК 5.9); самостоятельные преступления сохраняются.',true,articleRef('УК','5.9'));accept(key);continue;}
+          if(choice.voluntaryHandover==='yes'){measure(key,label,'Освобождение от ответственности по этой статье (УК 5.9); самостоятельные преступления сохраняются.',true,articleRef('УК','5.9'));out.noChargeKeys.push(key);continue;}
         }
         if(code==='УК'&&choice.firstOffenseRelief&&choice.firstOffenseRelief!=='none'){
           const relief=choice.firstOffenseRelief;
@@ -387,7 +387,7 @@
           }
           if(['work','fineAndWork'].includes(relief))measure(key,label,'Исправительные работы по решению суда, срок устанавливается отдельно (УК 5.1, 5.6).',true,articleRef('УК','5.6'));
           if(relief==='reconciliation')measure(key,label,'Освобождение от ответственности в связи с примирением по решению суда.',true,articleRef('УК','5.6'));
-          accept(key);continue;
+          if(relief==='reconciliation')out.noChargeKeys.push(key);else accept(key);continue;
         }
         if(code==='УК'&&actor==='court')ask(key,'firstOffenseRelief',label+': освобождение по УК 5.6',[{id:'none',label:'Не применяется'},{id:'reconciliation',label:'Примирение'},{id:'judicialFine',label:'Судебный штраф'},{id:'work',label:'Исправительные работы'},{id:'fineAndWork',label:'Судебный штраф и работы'}],choice.firstOffenseRelief||'none',false);
         if(code==='ДК') {
@@ -395,12 +395,12 @@
           const repeat=choice.roadPreviouslyFined||'';
           ask(key,'roadPreviouslyFined',label+': штраф за тот же пункт и инцидент выписан менее 120 минут назад?', [{id:'no',label:'Нет'},{id:'yes',label:'Да'}],repeat||'no',false);
           if(repeat&&!['yes','no'].includes(repeat)){error(label+': неверный ответ о повторном штрафе.');continue;}
-          if(repeat==='yes'){info(label+': повторный штраф по тому же пункту за тот же инцидент в течение 120 минут запрещён (ДК 1.3).');continue;}
+          if(repeat==='yes'){info(label+': повторный штраф по тому же пункту за тот же инцидент в течение 120 минут запрещён (ДК 1.3).');out.noChargeKeys.push(key);continue;}
           if(num==='3.3') {
             ask(key,'forcedStop',label+': транспортное средство остановлено принудительно?', [{id:'yes',label:'Да'},{id:'no',label:'Нет'}],choice.forcedStop,true);
             if(!choice.forcedStop)continue;
             if(!['yes','no'].includes(choice.forcedStop)){error(label+': неверное условие применения.');continue;}
-            if(choice.forcedStop==='no'){info(label+': до принудительной остановки штраф не назначается.');continue;}
+            if(choice.forcedStop==='no'){info(label+': до принудительной остановки штраф не назначается.');out.noChargeKeys.push(key);continue;}
           }
           if(['5.4','5.4.1'].includes(num)) {
             if(mode&&mode!=='fine'){error(label+': парковочная санкция предусматривает штраф и отдельную меру; замечание допускается только при условиях ДК 1.17.');continue;}
@@ -630,7 +630,7 @@
           const field=code==='УК'?'limitationSuspended':'limitationExtended';
           ask(key,field,label+': '+(code==='УК'?'Срок приостановлен федеральным розыском по решению суда/ордеру ОГП?':'Генеральный прокурор продлил срок до истечения?'),[{id:'no',label:'Нет'},{id:'yes',label:'Да'}],choice[field],true);
           if(!choice[field])continue;
-          if(choice[field]==='no'){measure(key,label,'Срок давности истёк ('+limit+' реальных дней); наказание не начислено.',true,articleRef(code,code==='УК'?'5.7':'4.2'));accept(key);continue;}
+          if(choice[field]==='no'){measure(key,label,'Срок давности истёк ('+limit+' реальных дней); наказание не начислено.',true,articleRef(code,code==='УК'?'5.7':'4.2'));out.noChargeKeys.push(key);continue;}
           if(choice[field]!=='yes'){error(label+': неверное условие давности.');continue;}
           warn(label+': давность приостановлена/продлена; проверьте фактическую дату окончания.');out.unresolved.push(key+':limitationReview');continue;
         }
@@ -930,6 +930,13 @@
     if(id==='nova-newera'&&uk.length){const severity=Math.max(0,...uk.map(x=>x.stars));out.banYears=p.stars?.banYears?.[severity]??0;out.banLifetime=severity===p.stars?.banLifetimeStars;if(out.banLifetime)info('По категории УК 1.5 запрет на госслужбу пожизненный.');}
     if(id==='nova-newera'&&prisonUK.length>1) warn('УК New Era 1.3 устанавливает ответственность за каждый эпизод; показана арифметическая сумма, отдельный нормативный потолок IC-срока не подтверждён; игровое заключение рассчитано отдельно по звёздам.');
     if(id==='nova-mirage'&&uk.length&&unknownUK) info('IC срок указан в годах; нормативный перевод в минуты отсутствует, игровое заключение рассчитано отдельно по звёздам.');
+    if(selected.size&&['nova-mirage','nova-newera'].includes(id)&&!out.alternatives.some(x=>x.key==='@global'&&x.field==='actor'))
+      ask('@global','actor','Кто назначает наказание (если известно)',[{id:'court',label:'Суд'},{id:'prosecutor',label:'Уполномоченный прокурор'},{id:'officer',label:'Сотрудник'}],actor,false);
+    if(selected.size&&id==='nova-newera'){
+      ask('@global','subjectStatus','Особый статус лица',[{id:'civilian',label:'Обычный гражданин'},{id:'government',label:'Госслужащий'},{id:'immune',label:'Неприкосновенный'},{id:'immune-suspended',label:'Неприкосновенность приостановлена'}],options.subjectStatus||'',false);
+      ask('@global','showRecurrence','Учитывать фактическую повторность?', [{id:'no',label:'Базовый состав'},{id:'yes',label:'Показать уточнения по повторности'}],options.showRecurrence||'no',false);
+      ask('@global','showStage','Уточнить стадию преступления?', [{id:'no',label:'Базовый состав'},{id:'yes',label:'Показать стадию'}],options.showStage||'no',false);
+    }
     // Policy notes are informational, not guessed computational rules.
     if(Array.isArray(p.warnings)) for(const w of p.warnings) if(typeof w==='string') warn(w);
     out.warnings=uniq(out.warnings);out.errors=uniq(out.errors);out.info=uniq(out.info);out.unresolved=uniq(out.unresolved);
