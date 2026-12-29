@@ -1829,28 +1829,36 @@ function calcRulesIdx() {
   return calcItems.map((e, i) => ({ e, i })).filter(({ e }) => e.docType === 'rules');
 }
 
-function calcItemRow({ e, i }) {
+function calcItemRow({ e, i }, totals = null) {
   const key = calcKeyOf(e);
   const selectedPart = (e.parts || []).find(p=>String(p.id) === String(calcOptions.itemChoices[key]?.partId));
   const shown = selectedPart || e;
   const raw = (shown.punishments || []).join('; ') || shown.punishment || '';
   const detailChips = penChips({...shown, code:e.code, docType:e.docType, tag:shown.tag || e.tag, wantedPenaltyText:raw, punishments:[], punishment:raw ? '' : shown.punishment});
   const title = e.title || raw || 'Статья';
-  return `<div class="calc-item compact-calc-item">
+  const excluded = (totals?.excludedItems || []).find(x=>String(x.key)===key);
+  const pendingExcluded = excluded && totals?.complete!==true && (totals?.unresolved||[]).some(k=>String(k).startsWith(key+':'));
+  const episodeIds = [...new Set(calcLawIdx().map(({e})=>String(e.episodeId || '')).filter(Boolean))];
+  const episodeNum = String(e.episodeId || '');
+  const episodeOpts = episodeIds.map(id=>`<option value="${escHtml(id)}"${String(e.episodeId || '')===id?' selected':''}>Эпизод ${escHtml(id)}</option>`).join('');
+  return `<div class="calc-item compact-calc-item ${excluded?'calc-item-excluded':''}">
     <span class="code-badge code-${escHtml(e.docType === 'rules' ? 'rules' : (e.code || 'ук').toLowerCase())}">${escHtml(e.docType === 'rules' ? (e.label || 'ПРВ') : (e.code || 'УК'))}</span>
     <div class="calc-item-main">
       <div class="calc-item-title" title="${escHtml(title)}"><b>${escHtml(e.num)}</b> · ${escHtml(title)}</div>
+      ${e.docType!=='rules' && episodeIds.length ? `<span class="calc-episode-badge">Эпизод ${escHtml(episodeNum||'1')}</span>` : ''}
+      ${excluded ? `<div class="calc-item-exclusion"><b>${pendingExcluded?'Пока не учтено':'Не учитывается'}</b> · ${escHtml(String(excluded.reason || excluded.label || 'Исключено из расчёта'))}</div>` : ''}
       ${e.duplicateNum && e.chapter ? `<div class="calc-item-context">${escHtml(e.chapter)}</div>` : ''}
       ${selectedPart ? `<div class="calc-item-context">${escHtml(selectedPart.label || selectedPart.id)}</div>` : ''}
       <div class="calc-item-sub">${raw ? `<span class="calc-raw" title="${escHtml(raw)}">${escHtml(clipLine(raw,120))}</span>` : ''}${detailChips}</div>
     </div>
     <div class="calc-item-actions">
+      ${e.docType!=='rules' ? `<details class="calc-episode-edit" data-episode-edit="${i}"><summary title="Эпизоды и повторное добавление" aria-label="Эпизоды и повторное добавление">⋯</summary><div class="calc-episode-actions"><label>Эпизод<select data-calc-episode="${i}" aria-label="Эпизод статьи ${escHtml(e.num)}"><option value="">Один эпизод (по умолчанию)</option>${episodeOpts}<option value="@new">Новый эпизод</option></select></label><button type="button" class="ghost small" data-calc-duplicate="${i}" title="Добавить эту статью как другой эпизод">+ Другой эпизод</button></div></details>` : ''}
       <button type="button" class="ghost small calc-source-btn" data-calc-open="${i}" title="Открыть статью" aria-label="Открыть статью ${escHtml(e.num)}">Текст</button>
       <button class="ghost icon calc-remove" data-calc-remove="${i}" title="Убрать из калькулятора" aria-label="Убрать ст. ${escHtml(e.num)} из калькулятора">✕</button>
     </div>
   </div>`;
 }
-function optionHtml(choice) {
+function choiceMeta(choice) {
   const key = String(choice.key || '@global');
   const field = String(choice.field || '');
   if (!field) return '';
@@ -1860,12 +1868,25 @@ function optionHtml(choice) {
   const caption = String(choice.label || field);
   const itemCode = item ? String(item.code || item.label || '') + ' ' + item.num : '';
   const label = field === 'wantedMinutes' ? 'Фактический срок, мин (только для розыска)' : item && !caption.startsWith(itemCode) ? itemCode + ' · ' + caption : caption;
-  const attrs = `data-calc-choice-key="${escHtml(key)}" data-calc-choice-field="${escHtml(field)}" aria-label="${escHtml(label)}"`;
-  if (choice.kind === 'number') {
-    return `<label class="calc-choice"><span>${escHtml(label)}</span><input type="number" ${attrs} value="${escHtml(String(current))}"${field === 'wantedMinutes' ? ' placeholder="Напр. 30" inputmode="numeric"' : ''}${Number.isFinite(choice.min) ? ' min="'+choice.min+'"' : ''}${Number.isFinite(choice.max) ? ' max="'+choice.max+'"' : ''} step="${Number.isFinite(choice.step) ? choice.step : 'any'}"></label>`;
-  }
   const options = Array.isArray(choice.choices) ? choice.choices : [];
-  return `<label class="calc-choice"><span>${escHtml(label)}</span><select ${attrs}><option value="">Выберите</option>${options.map(o=>`<option value="${escHtml(String(o.id))}"${String(current) === String(o.id) ? ' selected' : ''}>${escHtml(String(o.label || o.id))}</option>`).join('')}</select></label>`;
+  const text = current === '' ? 'Не задано' : choice.kind==='number' ? String(current) : String(options.find(o=>String(o.id)===String(current))?.label || current);
+  return {key,field,val,current,label,options,text};
+}
+function optionHtml(choice, expanded, pending) {
+  const m = choiceMeta(choice);
+  if (!m) return '';
+  const {key,field,val,current,label,options,text} = m;
+  const id = `data-choice-key="${escHtml(key)}" data-choice-field="${escHtml(field)}"`;
+  const origin = val != null && val !== '' ? 'Указано вами' : current !== '' ? 'Базовый вариант' : 'Не задано';
+  if (!expanded && !pending) return `<div class="calc-choice-slot" ${id}><button type="button" class="calc-choice-chip" data-choice-edit aria-label="Изменить: ${escHtml(label)}, ${escHtml(text)}, ${escHtml(origin)}" aria-expanded="false"><span class="calc-choice-caption">${escHtml(label)}</span><span class="calc-choice-value" title="${escHtml(text)}">${escHtml(text)} <small>${origin !== text ? escHtml(origin) : ''}</small></span><span class="calc-choice-caret" aria-hidden="true">✎</span></button></div>`;
+  const attrs = `data-calc-choice-key="${escHtml(key)}" data-calc-choice-field="${escHtml(field)}" aria-label="${escHtml(label)}"`;
+  const suffix = pending ? '<b class="choice-required">Требуется</b>' : '<button type="button" class="calc-choice-close" data-choice-close aria-label="Свернуть параметр" title="Свернуть">✓</button>';
+  const caption = `<span class="calc-choice-editor-label">${escHtml(label)}${suffix}</span>`;
+  const prefix = `<div class="calc-choice-slot calc-choice-slot-open ${pending?'calc-choice-pending':''}" ${id} data-choice-expanded="true"><label class="calc-choice">${caption}`;
+  if (choice.kind === 'number') {
+    return `${prefix}<input type="number" ${attrs} value="${escHtml(String(current))}"${field === 'wantedMinutes' ? ' placeholder="Напр. 30" inputmode="numeric"' : ''}${Number.isFinite(choice.min) ? ' min="'+choice.min+'"' : ''}${Number.isFinite(choice.max) ? ' max="'+choice.max+'"' : ''} step="${Number.isFinite(choice.step) ? choice.step : 'any'}"></label></div>`;
+  }
+  return `${prefix}<select ${attrs}><option value="">Выберите</option>${options.map(o=>`<option value="${escHtml(String(o.id))}"${String(current) === String(o.id) ? ' selected' : ''}${o.disabled===true?' disabled':''}>${escHtml(String(o.label || o.id)+(o.disabled&&o.reason?' — '+o.reason:''))}</option>`).join('')}</select></label></div>`;
 }
 
 function renderCalc() {
@@ -1937,15 +1958,34 @@ function renderCalcPunish(body) {
   // Keep controls already on screen in their existing order. New dependent
   // questions go after them, rather than moving ahead of the edited select.
   const choiceId = (key, field) => JSON.stringify([String(key || '@global'), String(field)]);
-  const previousOrder = new Map([...body.querySelectorAll('.calc-choice-grid [data-calc-choice-field]')]
-    .map((el,index)=>[choiceId(el.dataset.calcChoiceKey,el.dataset.calcChoiceField),index]));
-  const choiceFields = [...choices].sort((a,b)=>
-    (previousOrder.get(choiceId(a.key,a.field)) ?? previousOrder.size) -
-    (previousOrder.get(choiceId(b.key,b.field)) ?? previousOrder.size)
-  ).map(optionHtml).join('');
+  const oldSlots = [...body.querySelectorAll('.calc-choice-slot')];
+  const previousOrder = new Map(oldSlots.map((el,index)=>[choiceId(el.dataset.choiceKey,el.dataset.choiceField),index]));
+  const expanded = new Set(oldSlots.filter(el=>el.dataset.choiceExpanded==='true').map(el=>choiceId(el.dataset.choiceKey,el.dataset.choiceField)));
+  const oldEpisode = [...body.querySelectorAll('[data-episode-edit][open]')].map(el=>el.dataset.episodeEdit);
+  const pendingChoice = c => unresolved.has(String(c.key || '@global')+':'+c.field) || (c.required===true && choiceMeta(c)?.current==='');
+  const pendingChoices = choices.filter(pendingChoice);
+  const manualKeys = [...unresolved].filter(k=>!choices.some(c=>String(c.key || '@global')+':'+c.field===k));
+  const manualLabels = {sanction:'Санкцию нельзя однозначно определить',partId:'Части статьи не распознаны',repeatArrest:'Срок повторного ареста требует проверки',discretionaryCustody:'Нужно отдельное решение о лишении свободы',criminalFines:'Нужно решение о сочетании уголовных штрафов',adminArrest:'Нужно решение о сочетании административных арестов'};
+  const manualRows = manualKeys.map(k=>{
+    const match = lawIdx.find(({e})=>k.startsWith(calcKeyOf(e)+':'));
+    const field = k.slice(k.lastIndexOf(':')+1);
+    const desc = manualLabels[field] || 'Проверьте применимость нормы и решение уполномоченного лица';
+    const sourceRows = match ? [match] : lawIdx;
+    return `<div class="calc-manual-row"><span><b>${match?escHtml((match.e.code||'')+' '+match.e.num)+' · ':''}</b>${escHtml(desc)}</span><div class="calc-manual-sources">${sourceRows.map(({e,i})=>`<button type="button" class="ghost small" data-calc-open="${i}">${match?'Текст нормы':escHtml((e.code||'')+' '+e.num)}</button>`).join('')}</div></div>`;
+  }).join('');
+  const orderedChoices = [...choices].sort((a,b)=> (previousOrder.get(choiceId(a.key,a.field)) ?? previousOrder.size) - (previousOrder.get(choiceId(b.key,b.field)) ?? previousOrder.size));
+  const choiceFields = orderedChoices.map(c=>optionHtml(c,expanded.has(choiceId(c.key,c.field)),pendingChoice(c))).join('');
+  const measures = Array.isArray(t.additionalMeasures) ? t.additionalMeasures : [];
+  const measuresHtml = measures.length ? `<section class="calc-measures"><div class="calc-section-heading"><h2>Дополнительные меры</h2></div>${measures.map(m=>`<div class="calc-measure"><span class="calc-measure-tag ${m.required?'required':''}">${m.required?'Обязательно':'По условию'}</span><div><b>${escHtml(String(m.label||'Мера'))}</b>${m.text?`<p>${escHtml(String(m.text))}</p>`:''}${m.source?`<small>${escHtml(typeof m.source==='string'?m.source:[m.source.code,m.source.article].filter(Boolean).join(' '))}</small>`:''}</div></div>`).join('')}</section>` : '';
+  const authorityStatus = t.authorityStatus;
+  const authorityText = authorityStatus==='notChecked'?'':typeof authorityStatus==='string'?authorityStatus:authorityStatus?.label || authorityStatus?.status || '';
+  const authorityRows = Array.isArray(t.authorities) ? t.authorities : [];
+  const authorityHtml = authorityText || authorityRows.length ? `<section class="calc-authority"><div class="calc-section-heading"><h2>Полномочия</h2>${authorityText?`<span class="calc-authority-badge ${['denied','blocked'].includes(authorityText)?'denied':''}">${escHtml(({denied:'Исполнение недоступно',blocked:'Исполнение недоступно',allowed:'Подтверждены',unknown:'Требуется проверка',conditional:'Зависят от условий',transfer:'Передача дела'})[authorityText]||authorityText)}</span>`:''}</div>${authorityRows.map(x=>`<p>${escHtml(typeof x==='string'?x:[x.label||x.role,x.text||x.reason].filter(Boolean).join(' · '))}</p>`).join('')}</section>` : '';
+  const contextHtml = choiceFields ? `<section class="calc-choice-panel"><div class="calc-section-heading"><h2>Контекст дела</h2>${pendingChoices.length?`<span class="choice-needed">Обязательно: ${pendingChoices.length}</span>`:''}</div><p class="calc-context-note">Базовый вариант не подтверждает факты дела. Нажмите параметр, чтобы указать условия.</p><div class="calc-choice-grid">${choiceFields}</div></section>` : '';
+  const manualHtml = manualRows ? `<section class="calc-manual"><div class="calc-section-heading"><h2>Ручная проверка</h2><span class="choice-needed">${manualKeys.length}</span></div>${manualRows}</section>` : '';
   const protocol = protocolLine(t);
   const arithmetic = serverId() === 'nova-newera' && lawIdx.filter(({e})=>e.code==='УК').length > 1;
-  const totalHeading = t.provisional ? 'Предварительный итог · политика требует перепроверки' : arithmetic ? 'Арифметический ориентир · не общий предел' : 'Итог';
+  const totalHeading = t.provisional ? 'Предварительный итог · политика требует перепроверки' : arithmetic ? 'Арифметический ориентир · не общий предел' : 'Базовый расчёт';
   // Policy-wide educational notes are available on demand. Keep per-article warnings,
   // legal uncertainty, missing inputs and any newer-bundle warning expanded.
   const policyWarnings = new Set(window.RPCalcPolicy?.getPolicy?.(serverId())?.warnings || []);
@@ -1954,26 +1994,30 @@ function renderCalcPunish(body) {
   const backgroundWarnings = warnings.filter(w=>!actionableWarnings.includes(w));
   const information = Array.isArray(t.info) ? [...new Set(t.info)] : [];
   const compensation = (Array.isArray(t.compensation) ? t.compensation : []).map(c=>[c.label,c.text].filter(Boolean).join(': '));
-  const urgent = feedbackList(t.errors,'calc-feedback-error','Расчёт недоступен')
+  const urgent = feedbackList([...new Set([...(t.errors||[]),...(t.authorityErrors||[])])],'calc-feedback-error','Расчёт недоступен')
     + feedbackList(actionableWarnings,'calc-feedback-warn','Проверьте условия')
     + feedbackList(compensation,'calc-feedback-info','Возмещение отдельно от штрафа');
   const background = [...backgroundWarnings,...information.filter(x=>!backgroundWarnings.includes(x))];
   const rationale = `<details class="calc-rationale"><summary>Пояснения к расчёту <span>Политика ${escHtml(fmtDate(window.RPCalcPolicy?.SNAPSHOT || ''))}</span></summary><div class="calc-rationale-body">${isBanServer() ? horizonMemoHtml() : isNovaServer() ? '<div class="article-practice">Игровой срок: 10 минут за звезду, максимум 5★ / 50 минут. Срок по приговору учитывается отдельно.</div>' : ''}${background.length ? `<ul>${background.map(x=>`<li>${escHtml(x)}</li>`).join('')}</ul>` : ''}</div></details>`;
   body.innerHTML = notices + `
     <section class="calc-summary">
-      <div class="calc-section-heading"><h2>${escHtml(totalHeading)}</h2>${complete && !t.provisional ? '<span class="calc-ready">Рассчитано</span>' : ''}</div>
-      ${complete ? `<div class="calc-totals compact-totals">${totals.join('') || '<p class="calc-note">Числовое наказание не определено.</p>'}</div>` : '<div class="calc-feedback calc-feedback-warn calc-unresolved" role="status">Уточните условия. Окончательный срок и штраф пока не определены.</div>'}
+      <div class="calc-section-heading"><h2>${escHtml(totalHeading)}</h2>${complete && !t.provisional && t.authorized!==false ? '<span class="calc-ready">Рассчитано</span>' : ''}</div>
+      ${complete ? `<div class="calc-totals compact-totals">${totals.join('') || '<p class="calc-note">Числовое наказание не определено.</p>'}</div>` : `<div class="calc-feedback calc-feedback-warn calc-unresolved" role="status">${pendingChoices.length?'Заполните обязательные условия.':manualKeys.length?'Для завершения требуется ручная проверка.':'Расчёт заблокирован: проверьте сообщения ниже.'} Окончательный срок и штраф пока не определены.</div>`}
     </section>
     ${urgent}
     <section class="calc-selection">
       <div class="calc-section-heading"><h2>Выбранные статьи</h2><span class="selection-count">${lawIdx.length}</span></div>
-      <div class="calc-items">${lawIdx.map(calcItemRow).join('')}</div>
+      <div class="calc-items">${lawIdx.map(row=>calcItemRow(row,t)).join('')}</div>
     </section>
-    ${choiceFields ? `<div class="calc-choice-panel"><div class="calc-section-heading"><h2>${unresolved.size ? 'Уточните условия' : 'Параметры расчёта'}</h2>${unresolved.size ? `<span class="choice-needed">Требуется: ${unresolved.size}</span>` : ''}</div><div class="calc-choice-grid">${choiceFields}</div></div>` : ''}
+    ${contextHtml}
+    ${manualHtml}
+    ${authorityHtml}
+    ${measuresHtml}
     <div class="calc-protocol-label">Строка для протокола</div>
     <pre class="calc-protocol" id="calcProtocol">${escHtml(protocol)}</pre>
     ${rationale}
   `;
+  for(const el of body.querySelectorAll('[data-episode-edit]')) if(oldEpisode.includes(el.dataset.episodeEdit)) el.open=true;
   if (cp) cp.disabled = !complete || !protocol || Boolean(t.provisional);
 }
 
@@ -3419,6 +3463,18 @@ $('calcTabAdmin')?.addEventListener('click', () => {
 
 /* Калькулятор: делегирование на контейнер тела панели. */
 $('calcBody')?.addEventListener('click', async (e) => {
+  const chip = e.target.closest('[data-choice-edit], [data-choice-close]');
+  if (chip) {
+    e.preventDefault();
+    const slot = chip.closest('.calc-choice-slot');
+    const key = slot.dataset.choiceKey, field = slot.dataset.choiceField;
+    if(chip.hasAttribute('data-choice-edit')) slot.dataset.choiceExpanded='true';
+    else delete slot.dataset.choiceExpanded;
+    renderCalc();
+    const next = [...$('calcBody').querySelectorAll('.calc-choice-slot')].find(el=>el.dataset.choiceKey===key&&el.dataset.choiceField===field);
+    (next?.querySelector('[data-calc-choice-field]') || next?.querySelector('[data-choice-edit]'))?.focus({preventScroll:true});
+    return;
+  }
   if (e.target.closest('[data-calc-dismiss]')) { calcNotices = []; saveCalcNotices(); renderCalc(); return; }
   if (e.target.closest('[data-calc-revalidate]')) { await revalidateCalcState(); return; }
   const searchBtn = e.target.closest('[data-calc-search]');

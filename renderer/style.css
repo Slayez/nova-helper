@@ -2105,3 +2105,42 @@ mark.find-current {
 .art-metric-category b, .art-metric-category .art-label { color: #ead19c; }
 .wanted-origin { display:block; font-size:9.5px; margin-top:3px; color:#b6d3ff; }
 .calc-total-unknown b, .art-metric-unknown b { color:#a7b7d7 !important; }
+
+/* Compact IC case context. Chips and editors occupy the same fixed grid slots;
+   editing one answer does not change sibling widths or hide required inputs. */
+.calc-context-note { margin: 0 0 8px; color: #aeb4ca; font-size: 11px; line-height: 1.35; }
+.calc-choice-slot { min-width: 0; display: grid; align-content: start; }
+.calc-choice-chip { position: relative; display: grid; grid-template-columns: minmax(0,1fr) auto; grid-template-rows: auto auto; gap: 2px 7px; text-align: left; width: 100%; min-height: 53px; padding: 6px 8px; background: #222536; color: #e7e5f3; border: 1px solid #47465e; border-radius: 7px; cursor: pointer; font: inherit; }
+.calc-choice-chip:hover { background: #2c2d44; border-color: #857bc1; }
+.calc-choice-chip:focus-visible, .calc-choice-close:focus-visible, .calc-episode-edit summary:focus-visible { outline: 2px solid #c2afff; outline-offset: 2px; }
+.calc-choice-caption { font-size: 10.5px; color: #b3b8d0; line-height: 1.25; overflow-wrap: anywhere; }
+.calc-choice-value { grid-column: 1; font-size: 11.5px; font-weight: 650; color: #ede9fa; line-height: 1.25; overflow-wrap: anywhere; }
+.calc-choice-value small { display: inline; font-size: 9.5px; font-weight: 400; color: #b7a5e6; margin-left: 4px; }
+.calc-choice-caret { grid-column: 2; grid-row: 1 / span 2; align-self: center; color: #bab2e1; font-size: 13px; }
+.calc-choice-slot-open { padding: 5px 6px; border: 1px solid #615b8c; border-radius: 7px; background: #1e2030; min-height: 53px; }
+.calc-choice-slot-open.calc-choice-pending { border-color: #aa8656; background: #272436; }
+.calc-choice-slot .calc-choice-editor-label { display: flex; align-items: start; justify-content: space-between; gap: 5px; font-size: 10.5px; line-height: 1.2; }
+.choice-required { color: #ffdb9a; font-size: 9px; white-space: nowrap; }
+.calc-choice-close { border: 0; color: #c0afff; background: transparent; font: inherit; line-height: 1; cursor: pointer; padding: 1px 4px; }
+.calc-choice-slot .calc-choice { gap: 4px; }
+.calc-choice-slot .calc-choice select, .calc-choice-slot .calc-choice input { min-height: 29px; padding: 4px 7px; }
+.calc-manual, .calc-measures, .calc-authority { padding: 8px 10px; border: 1px solid #42465e; border-radius: 8px; background: #1b1d2a; margin-bottom: 9px; font-size: 11.5px; line-height: 1.4; }
+.calc-manual { border-color: #8d7152; background: #2b2730; }
+.calc-manual-row { display: flex; gap: 7px; align-items: center; justify-content: space-between; padding: 6px 0; border-top: 1px solid #464151; color: #f0dcc1; }
+.calc-manual-sources { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 4px; min-width: 85px; }
+.calc-manual-sources button { font-size: 10px; padding: 4px 6px; }
+.calc-measure { display: flex; align-items: start; gap: 7px; padding: 6px 0; border-top: 1px solid #373a4c; }
+.calc-measure p, .calc-authority p { margin: 3px 0 0; color: #c8c9d8; }
+.calc-measure small { color: #a9adc1; }
+.calc-measure-tag, .calc-authority-badge, .calc-episode-badge { color: #d4c8fa; font-size: 10px; white-space: nowrap; border-radius: 4px; background: #37314d; border: 1px solid #595075; padding: 2px 5px; }
+.calc-measure-tag.required { color: #b5efd5; background: #203e39; border-color: #396b5b; }
+.calc-authority-badge.denied { color: #ffc5cf; background: #4b2634; border-color: #a34b60; }
+.calc-item-excluded { border-color: #8c6f5c; }
+.calc-item-exclusion { font-size: 10.5px; color: #ffd0a4; margin: 4px 0; }
+.calc-episode-badge { display: inline-block; margin: 3px 0 0; }
+.calc-episode-edit { position: relative; }
+.calc-episode-edit summary { list-style: none; cursor: pointer; color: #c3bdd5; border: 1px solid #414258; border-radius: 6px; padding: 3px 7px; min-height: 26px; line-height: 18px; text-align:center; }
+.calc-episode-edit summary::-webkit-details-marker { display: none; }
+.calc-episode-actions { position: absolute; right: 0; top: calc(100% + 4px); z-index: 15; width: min(230px,70vw); padding: 9px; border: 1px solid #5d5879; border-radius: 7px; background: #242536; box-shadow: 0 8px 20px #090912aa; display: grid; gap: 7px; }
+.calc-episode-actions label { display: grid; gap: 4px; font-size: 11px; color: #ccc9dd; }
+.calc-episode-actions select { width:100%; min-width: 0; padding: 6px; border: 1px solid #62627d; border-radius: 5px; color: #edebf5; background:#171821; }
