@@ -1896,9 +1896,15 @@ function renderCalcPunish(body) {
     }
   }
   const unresolved = new Set(Array.isArray(t.unresolved) ? t.unresolved.map(String) : []);
-  const required = choices.filter(c=>c.required === true || unresolved.has(String(c.key)+':'+String(c.field)));
-  const optional = choices.filter(c=>!required.includes(c));
-  const choiceFields = [...required,...optional].map(optionHtml).join('');
+  // Keep controls already on screen in their existing order. New dependent
+  // questions go after them, rather than moving ahead of the edited select.
+  const choiceId = (key, field) => JSON.stringify([String(key || '@global'), String(field)]);
+  const previousOrder = new Map([...body.querySelectorAll('.calc-choice-grid [data-calc-choice-field]')]
+    .map((el,index)=>[choiceId(el.dataset.calcChoiceKey,el.dataset.calcChoiceField),index]));
+  const choiceFields = [...choices].sort((a,b)=>
+    (previousOrder.get(choiceId(a.key,a.field)) ?? previousOrder.size) -
+    (previousOrder.get(choiceId(b.key,b.field)) ?? previousOrder.size)
+  ).map(optionHtml).join('');
   const protocol = protocolLine();
   const arithmetic = serverId() === 'nova-newera' && lawIdx.filter(({e})=>e.code==='УК').length > 1;
   const totalHeading = t.provisional ? 'Предварительный итог · политика требует перепроверки' : arithmetic ? 'Арифметический ориентир · не общий предел' : 'Итог';

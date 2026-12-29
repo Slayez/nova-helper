@@ -2032,8 +2032,14 @@ mark.find-current {
 .compact-calc-item .res-pen { display: inline-flex; margin: 0; gap: 3px; }
 .calc-item-actions { display: flex; gap: 4px; flex: none; align-items: center; }
 .compact-calc-item .calc-source-btn, .compact-calc-item .calc-remove { margin: 0; padding: 5px 6px; min-height: 26px; font-size: 10px; }
-.calc-choice-panel { padding: 8px 9px; margin-bottom: 9px; }
-.calc-choice-grid { gap: 8px; grid-template-columns: repeat(auto-fit,minmax(min(100%,200px),1fr)); }
+/* Keep two equal slots even when only one choice is present. No horizontal
+   reflow when a dependent condition appears; narrow panes use one column. */
+.calc-choice-panel { padding: 8px 9px; margin-bottom: 9px; container: calc-choices / inline-size; }
+.calc-choice-grid { gap: 8px; grid-template-columns: repeat(2,minmax(0,1fr)); }
+.calc-choice-grid > .calc-choice { display: grid; grid-template-rows: 1fr auto; }
+@container calc-choices (max-width: 420px) {
+  .calc-choice-grid { grid-template-columns: minmax(0,1fr); }
+}
 .calc-choice { font-size: 11px; gap: 4px; }
 .calc-choice select, .calc-choice input { padding: 6px 8px; min-height: 30px; }
 #calcBody .calc-feedback { margin-bottom: 8px; padding: 7px 9px; font-size: 11.5px; line-height: 1.35; }
