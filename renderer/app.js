@@ -84,6 +84,9 @@ function isBanServer() {
 function isSprpServer() {
   return srv().starKind === 'sprp';
 }
+function isNovaServer() {
+  return ['nova-sa', 'nova-mirage', 'nova-newera'].includes(serverId());
+}
 /* Расшифровка СПРП для RMRP (ПК РФ, ст. 7.3): аббревиатура неочевидна с первого взгляда. */
 const SPRP_DECODE = 'СПРП — система приоритезации розыска преступников (ПК РФ, ст. 7.3)';
 
@@ -338,11 +341,7 @@ function applyTabUi() {
   const brandLogo = $('brandLogo');
   if (brandLogo) brandLogo.hidden = false;
   const calcMeta = $('calcMeta');
-  if (calcMeta) {
-    calcMeta.textContent = s.id === 'rmrp'
-      ? 'IC — срок, штрафы в рублях и строка для протокола по УК/АК/ПК/УПК (вкладка «Законы»); OOC — /demorgan, /ban, /mute, /warn по пунктам правил (вкладка «Правила»)'
-      : `IC — срок, штрафы в $ и строка для протокола по кодексам ${s.name} (вкладка «Законы»); OOC — /jail, /mute, /ban, /warn по пунктам правил (вкладка «Правила»)`;
-  }
+  if (calcMeta) calcMeta.textContent = s.label;
   const calcAdminTab = $('calcTabAdmin');
   if (calcAdminTab) {
     calcAdminTab.title = s.id === 'rmrp'
@@ -971,14 +970,16 @@ function banText(stars, days) {
   return d ? `${y} лет (${d} дн.)` : `${y} лет`;
 }
 function starChipText(stars) {
-  if (isBanServer()) return `${starsText(stars)} запрет ${banText(stars)}`;
+  if (isBanServer()) return `Госслужба ${BAN_YEARS[stars] || '—'} лет`;
   if (isSprpServer()) return `розыск по СПРП ${'★'.repeat(stars || 0)}`;
+  if (isNovaServer()) return `Категория ${stars}★`;
   return `${'★'.repeat(stars || 0)} розыск`;
 }
 function starTitle(r) {
   const n = Number(r.stars) || 0;
-  if (isBanServer()) return `${n} звёзд · запрет на госслужбу ${BAN_YEARS[n] || '—'} лет (${r.banDays || BAN_DAYS[n] || 0} дн.)`;
+  if (isBanServer()) return `Категория ${n}★ · запрет на госслужбу ${BAN_YEARS[n] || '—'} лет (${r.banDays || BAN_DAYS[n] || 0} дн.)`;
   if (isSprpServer()) return `${SPRP_DECODE}; ${n} ${plural(n, 'звезда', 'звезды', 'звёзд')} — приоритет розыска`;
+  if (isNovaServer()) return `Категория по статье: ${n}★. Фактический розыск рассчитывается отдельно по минутам.`;
   return `${n} ${plural(n, 'звезда', 'звезды', 'звёзд')} розыска`;
 }
 
@@ -987,6 +988,60 @@ function clipLine(s, max = 58) {
   return t.length > max ? t.slice(0, max).replace(/\s+\S*$/, '') + '…' : t;
 }
 
+function hasArticleCustody(article) {
+  const raw = String(article?.wantedPenaltyText || [article?.punishment, ...(article?.punishments || [])].filter(Boolean).join(' '));
+  return Boolean(article?.term || article?.sentence || /(?:лишени[ея]|ограничени[ея])\s+свобод|арест/i.test(raw));
+}
+function articleCategory(article) {
+  const provided = Number(article?.stars) || 0;
+  if (provided > 0) return provided;
+  if (serverId() === 'nova-newera' && article?.code === 'УК' && !article.requiresPart && article.sentence?.max != null) {
+    return Number(window.RPCalcPolicy?.deriveStars?.(serverId(), Number(article.sentence.max), 0)) || 0;
+  }
+  return 0;
+}
+function wantedBoundsForArticle(article) {
+  if (!isNovaServer() || !article || article.docType === 'rules' || article.requiresPart || !window.RPCalcEngine?.wantedStarsFromMinutes) return null;
+  const raw = String(article.wantedPenaltyText || [article.punishment, ...(article.punishments || [])].filter(Boolean).join(' '));
+  const conditional = /(?:либо|или)\s+/i.test(raw) && /штраф/i.test(raw);
+  const {min,max} = article.term || {};
+  if (min != null || max != null) {
+    const tag = String(article.tag || '');
+    const cap = isBanServer() ? (/ФЕДЕРАЛЬН/i.test(tag) ? 50 : /РЕГИОНАЛЬН/i.test(tag) ? 30 : null) : null;
+    // Horizon's venue caps are server-specific.
+    const uncertain = isBanServer() && cap === null && (max == null || Number(max) > 30);
+    const calc = n => n == null ? null : RPCalcEngine.wantedStarsFromMinutes(cap == null ? n : Math.min(Number(n),cap));
+    const lo = uncertain ? null : calc(min);
+    const hi = calc(max);
+    return lo > 0 || hi > 0 ? {min:lo,max:hi,uncertain,conditional,source:'calculated'} : null;
+  }
+  if (!isBanServer() && hasArticleCustody(article)) {
+    const category = Math.min(5,articleCategory(article));
+    if (category > 0) return {min:category,max:category,uncertain:false,conditional,source:'category'};
+  }
+  return null;
+}
+function wantedMinutesMissing(article) {
+  return Boolean(isNovaServer() && !isBanServer() && article && article.docType !== 'rules' && !article.requiresPart && hasArticleCustody(article) && !wantedBoundsForArticle(article));
+}
+function wantedGameTerm(wanted) {
+  return wanted && !isBanServer() && isNovaServer()
+    ? {min:wanted.min == null ? null : wanted.min*10,max:wanted.max == null ? null : wanted.max*10}
+    : null;
+}
+function sameBounds(a,b) {
+  return a && b && a.min != null && a.max != null && b.min != null && b.max != null
+    && Number(a.min)===Number(b.min) && Number(a.max)===Number(b.max);
+}
+function wantedText(min,max) {
+  return formatBounds(min,max,n => `${n}★`);
+}
+function wantedMeter(min,max) {
+  const exact = min != null && max != null && Number(min) === Number(max);
+  const filled = Math.max(0,Math.min(5,Number(min) || 0));
+  const possible = Math.max(filled,Math.min(5,max == null ? filled : Number(max)));
+  return `<span class="wanted-meter" aria-hidden="true">${Array.from({length:5},(_,i)=>`<span class="${i<filled?'lit':i<possible&&!exact?'possible':'unlit'}">★</span>`).join('')}</span>`;
+}
 function horizonMemoHtml() {
   if (serverId() !== 'nova-sa') return '';
   return `<div class="srv-memo horizon-memo">
@@ -996,6 +1051,7 @@ function horizonMemoHtml() {
       <span>1 год лишения свободы = <b>30 мин</b></span>
       <span>КПЗ — до <b>30 мин</b></span>
       <span>Федеральная тюрьма — до <b>50 мин</b></span>
+      <span>Практика розыска: <b>1★ за 10 мин</b>, максимум 5★</span>
     </div>
   </div>`;
 }
@@ -1007,14 +1063,27 @@ function lawNotesHtml(doc) {
   </div>`;
 }
 
+function articleExplanationsHtml(doc, article, notesHtml, extra = '') {
+  const notes = notesHtml || doc?.notesHtml || '';
+  const practice = isBanServer() ? '<div class="article-practice">Розыск: 1★ за 10 реальных минут, максимум 5★.</div>' : '<div class="article-practice">Игровой срок: 10 минут за звезду, максимум 5★ / 50 минут. Срок по приговору учитывается отдельно.</div>';
+  const memo = isBanServer() ? (notes ? practice : horizonMemoHtml()) : isNovaServer() ? practice : '';
+  const content = memo + lawNotesHtml({notesHtml:notes}) + extra + docMetaCard(doc,article);
+  return content ? `<details class="article-explanations"><summary>Пояснения${isNovaServer() ? ' и пересчёт' : ''}<span>Источник</span></summary><div class="article-explanations-body">${content}</div></details>` : '';
+}
 function penChips(r) {
   const chips = [];
   if (r.requiresPart) return '<div class="res-pen"><span class="pen-chip">Нужно выбрать часть статьи</span></div>';
   const puns = r.punishments && r.punishments.length ? r.punishments : r.punishment ? [r.punishment] : [];
   puns.forEach((p) => chips.push(`<span class="pen-chip">${escHtml(clipLine(p, 64))}</span>`));
   if (r.fine && !(r.punishment || '').includes(r.fine)) chips.push(`<span class="pen-chip fine">${escHtml(r.fine)}</span>`);
-  if (r.term) chips.push(`<span class="pen-chip term">≈ ${escHtml(formatBounds(r.term.min,r.term.max,n => n+' мин'))}</span>`);
-  if (r.stars) chips.push(`<span class="pen-chip ${isBanServer() ? 'ban' : 'wanted'}"${isSprpServer() ? ` title="${escHtml(SPRP_DECODE)}"` : ''}>${escHtml(starChipText(r.stars))}</span>`);
+  const wanted = wantedBoundsForArticle(r);
+  const game = wantedGameTerm(wanted);
+  if (game) chips.push(`<span class="pen-chip term" title="${escHtml(r.term && !sameBounds(r.term,game) ? 'По норме: '+formatBounds(r.term.min,r.term.max,n=>n+' мин') : 'Игровой срок: 10 минут за звезду')}">${escHtml(formatBounds(game.min,game.max,n=>n+' мин'))} в игре</span>`);
+  else if (r.term) chips.push(`<span class="pen-chip term">≈ ${escHtml(formatBounds(r.term.min,r.term.max,n => n+' мин'))}</span>`);
+  if (wanted) chips.push(`<span class="pen-chip wanted horizon-wanted" title="${wanted.uncertain ? 'Место исполнения не определено; верхняя оценка' : 'Розыск по сроку исполнения: 1★ за 10 мин, максимум 5★'}">Розыск${wanted.conditional ? ' при сроке' : ''} ${escHtml(wantedText(wanted.min,wanted.max))}</span>`);
+  if (!wanted && wantedMinutesMissing(r)) chips.push('<span class="pen-chip wanted-unknown" title="Фактические минуты не указаны. Розыск можно рассчитать по введённому сроку в калькуляторе.">Розыск: по минутам</span>');
+  const category = articleCategory(r);
+  if (category) chips.push(`<span class="pen-chip ${isBanServer() ? 'ban' : isNovaServer() ? 'category' : 'wanted'}" title="${escHtml(starTitle({...r,stars:category}))}">${escHtml(starChipText(category))}</span>`);
   return chips.length ? `<div class="res-pen">${chips.join('')}</div>` : '';
 }
 
@@ -1022,7 +1091,7 @@ function lawPartsHtml(a) {
   const parts = (a && a.parts) || [];
   const rows = parts
     .filter((p) => p && (p.stars || p.punishment || p.fine || p.term || p.sentence))
-    .map((p) => `<div class="law-part-row"><span class="law-part-label">${escHtml(p.label || '')}</span>${penChips(p)}</div>`);
+    .map((p) => `<div class="law-part-row"><span class="law-part-label">${escHtml(p.label || '')}</span>${penChips({...p,code:a.code,docType:a.docType,tag:p.tag||a.tag})}</div>`);
   return rows.length ? `<div class="law-parts">${rows.join('')}</div>` : '';
 }
 
@@ -1054,12 +1123,12 @@ function lawArticleCard(doc, a) {
     <div class="law-art-top">
       <span class="code-badge code-${escHtml(badge.cls)}" title="${escHtml(badge.label || badge.text)}">${escHtml(badge.text)}</span>
       <span class="art-num">ст. ${escHtml(num)}</span>
-      ${a.stars ? `<span class="res-stars">${escHtml(starsText(a.stars))}</span>` : ''}
+      ${a.stars && !isNovaServer() ? `<span class="res-stars">${escHtml(starsText(a.stars))}</span>` : ''}
       ${(['УК', 'ДК', 'АК', 'УПК'].includes(doc.code) || doc.docType === 'rules') ? `<button class="calc-add" data-calc-key="${escHtml(articleKey(doc.id, articleId))}" data-calc-doc="${escHtml(doc.id)}" data-calc-num="${escHtml(num)}" data-calc-article-id="${escHtml(articleId)}" type="button" title="Отметить ст. ${escHtml(num)} в калькуляторе" aria-label="Отметить ст. ${escHtml(num)} в калькуляторе">${inCalc(doc.id, articleId) ? '✓' : '+'}</button>` : ''}
     </div>
     <h3 class="law-art-title">${escHtml(title)}</h3>
-    ${penChips(a)}
-    ${lawPartsHtml(a)}
+    ${penChips({...a,code:doc.code,docType:doc.docType})}
+    ${lawPartsHtml({...a,code:doc.code,docType:doc.docType})}
     ${bodyHtml ? `<div class="markdown law-art-text">${bodyHtml}</div>` : ''}
   </section>`;
 }
@@ -1122,7 +1191,7 @@ function renderResults(res) {
     card.dataset.i = String(i);
     card.style.setProperty('--i', String(Math.min(i, 8)));
     const artBit = r.num ? `<span class="res-num">ст. ${escHtml(r.num)}</span>` : '';
-    const starBit = r.stars ? `<span class="res-stars" title="${escHtml(starTitle(r))}">${escHtml(starsText(r.stars, isSprpServer() ? Math.max(5, r.stars || 0) : 5))}</span>` : '';
+    const starBit = r.stars && !isNovaServer() ? `<span class="res-stars" title="${escHtml(starTitle(r))}">${escHtml(starsText(r.stars, isSprpServer() ? Math.max(5, r.stars || 0) : 5))}</span>` : '';
     const sr = srv();
     const snipKey = normalizeText(r.snippet || '').replace(/[^a-zа-я0-9]/g, '').slice(0, 34);
     const titleKey = normalizeText(r.title || '').replace(/[^a-zа-я0-9]/g, '').slice(0, 34);
@@ -1289,7 +1358,7 @@ async function revalidateCalcState() {
         matches = all.filter(a => String(a.num) === String(old.num) && (!old.chapter || a.chapter === old.chapter));
       }
       if (matches.length !== 1) {
-        if (old.docType === 'rules') rulesChanged = true;
+        if (old.docType === 'rules') rulesChanged = true; else delete calcOptions.wantedMinutes;
         noticeCalc(`${calcItemDescription(old)}: ${matches.length ? 'номер неоднозначен; выберите нужную статью заново' : 'статья удалена или изменился её идентификатор; выберите актуальную статью'}.`);
         continue;
       }
@@ -1299,7 +1368,7 @@ async function revalidateCalcState() {
       if (next.some(e => calcKeyOf(e) === key)) continue;
       const changed = entrySignature(old) !== entrySignature(fresh);
       if (changed) {
-        if (old.docType === 'rules') rulesChanged = true;
+        if (old.docType === 'rules') rulesChanged = true; else delete calcOptions.wantedMinutes;
         noticeCalc(`${calcItemDescription(fresh)}: содержание или санкция обновлены; прежний выбор условий сброшен.`);
       } else {
         if (calcOptions.itemChoices[calcKeyOf(old)]) choices[key] = calcOptions.itemChoices[calcKeyOf(old)];
@@ -1468,7 +1537,8 @@ function syncCalcHead() {
   if (tp) tp.setAttribute('aria-pressed', String(calcTab !== 'admin'));
   if (ta) ta.setAttribute('aria-pressed', String(calcTab === 'admin'));
   const title = $('calcTitle');
-  if (title) title.textContent = calcTab === 'admin' ? 'OOC · Админка и правила' : 'IC · Наказание и протокол';
+  if (title) title.textContent = calcTab === 'admin' ? 'OOC · Команда' : 'IC · Наказание';
+  const meta = $('calcMeta'); if (meta) meta.textContent = srv().label;
   const cp = $('calcCopy');
   if (cp) cp.hidden = calcTab === 'admin';
 }
@@ -1646,6 +1716,7 @@ async function toggleCalc(entry) {
   const i = calcItems.findIndex(e => calcKeyOf(e) === key);
   if (i >= 0) {
     calcItems.splice(i, 1);
+    if (entry.docType !== 'rules') delete calcOptions.wantedMinutes;
     delete calcOptions.itemChoices[key];
     for (const map of Object.values(calcOptions.adminChoices || {})) if (map) delete map[key];
     if (entry.docType === 'rules') { adminState.term = ''; saveAdmin(); }
@@ -1664,6 +1735,7 @@ async function toggleCalc(entry) {
       if (Array.isArray(full?.articles)) fresh.duplicateNum = full.articles.filter(a=>String(a.num)===fresh.num).length > 1;
       if (calcItems.some(e => calcKeyOf(e) === calcKeyOf(fresh))) return;
       calcItems.push(fresh);
+      if (fresh.docType !== 'rules') delete calcOptions.wantedMinutes;
       toast(`Ст. ${fresh.num} добавлена в калькулятор`);
     } catch (err) {
       toast('Не удалось получить актуальную статью');
@@ -1724,21 +1796,20 @@ function calcItemRow({ e, i }) {
   const selectedPart = (e.parts || []).find(p=>String(p.id) === String(calcOptions.itemChoices[key]?.partId));
   const shown = selectedPart || e;
   const raw = (shown.punishments || []).join('; ') || shown.punishment || '';
-  const detailChips = penChips({...shown, punishments:[], punishment:raw ? '' : shown.punishment});
-  return `<div class="calc-item">
+  const detailChips = penChips({...shown, code:e.code, docType:e.docType, tag:shown.tag || e.tag, wantedPenaltyText:raw, punishments:[], punishment:raw ? '' : shown.punishment});
+  const title = e.title || raw || 'Статья';
+  return `<div class="calc-item compact-calc-item">
     <span class="code-badge code-${escHtml(e.docType === 'rules' ? 'rules' : (e.code || 'ук').toLowerCase())}">${escHtml(e.docType === 'rules' ? (e.label || 'ПРВ') : (e.code || 'УК'))}</span>
     <div class="calc-item-main">
-      <div class="calc-item-title">ст. ${escHtml(e.num)} — ${escHtml(clipLine(e.title || raw, 90))}</div>
-      ${e.chapter ? `<div class="calc-item-context">${escHtml(e.chapter)}</div>` : ''}
+      <div class="calc-item-title" title="${escHtml(title)}"><b>${escHtml(e.num)}</b> · ${escHtml(title)}</div>
+      ${e.duplicateNum && e.chapter ? `<div class="calc-item-context">${escHtml(e.chapter)}</div>` : ''}
       ${selectedPart ? `<div class="calc-item-context">${escHtml(selectedPart.label || selectedPart.id)}</div>` : ''}
-      <div class="calc-item-sub">
-        ${raw ? `<span>${escHtml(clipLine(raw, 180))}</span>` : ''}
-        ${detailChips}
-      </div>
-      ${!selectedPart && (e.parts || []).length > 1 ? '<div class="calc-item-context">Для определения санкции выберите часть.</div>' : ''}
-      <button type="button" class="ghost small calc-source-btn" data-calc-open="${i}">Открыть статью</button>
+      <div class="calc-item-sub">${raw ? `<span class="calc-raw" title="${escHtml(raw)}">${escHtml(clipLine(raw,120))}</span>` : ''}${detailChips}</div>
     </div>
-    <button class="ghost icon calc-remove" data-calc-remove="${i}" title="Убрать из калькулятора" aria-label="Убрать ст. ${escHtml(e.num)} из калькулятора">✕</button>
+    <div class="calc-item-actions">
+      <button type="button" class="ghost small calc-source-btn" data-calc-open="${i}" title="Открыть статью" aria-label="Открыть статью ${escHtml(e.num)}">Текст</button>
+      <button class="ghost icon calc-remove" data-calc-remove="${i}" title="Убрать из калькулятора" aria-label="Убрать ст. ${escHtml(e.num)} из калькулятора">✕</button>
+    </div>
   </div>`;
 }
 function optionHtml(choice) {
@@ -1750,10 +1821,10 @@ function optionHtml(choice) {
   const item = calcItems.find(e => calcKeyOf(e) === key);
   const caption = String(choice.label || field);
   const itemCode = item ? String(item.code || item.label || '') + ' ' + item.num : '';
-  const label = item && !caption.startsWith(itemCode) ? itemCode + ' · ' + caption : caption;
+  const label = field === 'wantedMinutes' ? 'Фактический срок, мин (только для розыска)' : item && !caption.startsWith(itemCode) ? itemCode + ' · ' + caption : caption;
   const attrs = `data-calc-choice-key="${escHtml(key)}" data-calc-choice-field="${escHtml(field)}" aria-label="${escHtml(label)}"`;
   if (choice.kind === 'number') {
-    return `<label class="calc-choice"><span>${escHtml(label)}</span><input type="number" ${attrs} value="${escHtml(String(current))}"${Number.isFinite(choice.min) ? ' min="'+choice.min+'"' : ''}${Number.isFinite(choice.max) ? ' max="'+choice.max+'"' : ''} step="${Number.isFinite(choice.step) ? choice.step : 'any'}"></label>`;
+    return `<label class="calc-choice"><span>${escHtml(label)}</span><input type="number" ${attrs} value="${escHtml(String(current))}"${field === 'wantedMinutes' ? ' placeholder="Напр. 30" inputmode="numeric"' : ''}${Number.isFinite(choice.min) ? ' min="'+choice.min+'"' : ''}${Number.isFinite(choice.max) ? ' max="'+choice.max+'"' : ''} step="${Number.isFinite(choice.step) ? choice.step : 'any'}"></label>`;
   }
   const options = Array.isArray(choice.choices) ? choice.choices : [];
   return `<label class="calc-choice"><span>${escHtml(label)}</span><select ${attrs}><option value="">Выберите</option>${options.map(o=>`<option value="${escHtml(String(o.id))}"${String(current) === String(o.id) ? ' selected' : ''}>${escHtml(String(o.label || o.id))}</option>`).join('')}</select></label>`;
@@ -1784,39 +1855,80 @@ function renderCalcPunish(body) {
   const banMode = isBanServer();
   const stars = Number(t.maxStars) || 0;
   const totals = [];
+  const choices = Array.isArray(t.alternatives) ? t.alternatives : [];
+  const wantedInput = choices.some(c=>c.field==='wantedMinutes'&&c.key==='@global');
+  const total = (label,value,sub='',cls='',data='') => `<div class="calc-total ${cls}" ${data}><span class="calc-total-label">${escHtml(label)}</span><b>${value}</b>${sub ? `<span class="calc-total-sub">${sub}</span>` : ''}</div>`;
   if (complete) {
-    if (t.hasSentence || t.hasTerm) {
-      const hasSentence = t.hasSentence;
-      const sentence = hasSentence ? formatBounds(t.sentMin,t.sentMax,fmtSentence) : 'Не определён';
-      const term = t.hasTerm ? `<span class="calc-total-sub">≈ ${formatBounds(t.termMin,t.termMax,n=>Math.round(n)+' мин')} реального времени</span>` : '';
-      totals.push(`<div class="calc-total"><span class="calc-total-label">Срок по приговору</span><b>${sentence}</b>${term}</div>`);
+    if (isNovaServer() && (t.wantedMin > 0 || t.wantedMax > 0 || t.wantedSource==='manual')) {
+      const source = t.wantedSource==='manual' ? 'По введённым минутам' : t.wantedSource==='category' ? 'По категории статьи' : '';
+      totals.push(total('Розыск',escHtml(wantedText(t.wantedMin,t.wantedMax)),wantedMeter(t.wantedMin,t.wantedMax)+(source ? `<span class="wanted-origin">${escHtml(source)}</span>` : ''),'calc-total-wanted','data-calc-metric="wanted"'));
+    } else if (isNovaServer() && wantedInput && t.wantedMin==null && t.wantedMax==null) {
+      totals.push(total('Розыск','—','Укажите фактические минуты','calc-total-wanted calc-total-unknown','data-calc-metric="wanted"'));
     }
-    if (t.hasFine) totals.push(`<div class="calc-total"><span class="calc-total-label">Штраф</span><b>${formatBounds(t.fineMin,t.fineMax,fmtMoney)}</b></div>`);
+    const gameTerm = !banMode && isNovaServer() && (t.wantedExecutionMin != null || t.wantedExecutionMax != null) && t.wantedSource !== 'fine-only'
+      ? {min:t.wantedExecutionMin,max:t.wantedExecutionMax} : null;
+    const sentence = t.hasSentence ? formatBounds(t.sentMin,t.sentMax,fmtSentence) : '';
+    if (gameTerm) {
+      const basis = [];
+      if (t.hasSentence) basis.push('По приговору: '+sentence);
+      if (t.hasTerm && !sameBounds({min:t.termMin,max:t.termMax},gameTerm)) basis.push('По норме: '+formatBounds(t.termMin,t.termMax,n=>Math.round(n)+' мин'));
+      totals.push(total('Срок в игре',escHtml(formatBounds(gameTerm.min,gameTerm.max,n=>Math.round(n)+' мин')),basis.map(escHtml).join('<br>'),'calc-total-time','data-calc-metric="term"'));
+    } else if (t.hasSentence || t.hasTerm) {
+      if (t.hasTerm) {
+        totals.push(total('Реальный срок',escHtml(formatBounds(t.termMin,t.termMax,n=>Math.round(n)+' мин')),t.hasSentence ? 'По приговору: '+escHtml(sentence) : '', 'calc-total-time','data-calc-metric="term"'));
+      } else {
+        totals.push(total('Срок по приговору',escHtml(sentence),'', 'calc-total-time','data-calc-metric="sentence"'));
+      }
+    }
+    if (t.hasFine) totals.push(total('Штраф',escHtml(formatBounds(t.fineMin,t.fineMax,fmtMoney)),'','calc-total-fine','data-calc-metric="fine"'));
     if (stars) {
-      const label = banMode ? 'Запрет на госслужбу' : isSprpServer() ? 'Розыск по СПРП' : 'Максимальный розыск';
-      const value = banMode && Number.isFinite(t.banYears) ? `${starsText(stars)} ${t.banYears} лет` : starsText(stars, isSprpServer() ? Math.max(5,stars) : 5);
-      totals.push(`<div class="calc-total"><span class="calc-total-label">${label}</span><b>${escHtml(value)}</b>${banMode && t.banDays ? `<span class="calc-total-sub">${t.banDays} дн.</span>` : ''}</div>`);
+      if (banMode && Number.isFinite(t.banYears)) {
+        totals.push(total('Запрет на госслужбу',escHtml(t.banYears+' лет'),`Категория ${stars}★${t.banDays ? ' · '+t.banDays+' дн.' : ''}`,'calc-total-ban','data-calc-metric="ban"'));
+      } else if (isNovaServer()) {
+        totals.push(total('Категория по статье',escHtml(stars+'★'),t.wantedSource==='category' ? 'Основание розыска' : 'Не фактический розыск','calc-total-category','data-calc-metric="category"'));
+      } else {
+        totals.push(total(isSprpServer() ? 'Розыск по СПРП' : 'Максимальный розыск',escHtml(stars+'★'),wantedMeter(stars,stars),'calc-total-wanted','data-calc-metric="wanted"'));
+      }
+    }
+    if (t.execution) {
+      const e = t.execution;
+      totals.push(total('Исполнение',escHtml(e.venue === 'federal' ? 'Федеральная тюрьма' : 'КПЗ'),`Лимит ${e.cap} мин${e.rawMax != null && e.rawMax > e.cap ? ' · исходно '+escHtml(formatBounds(e.rawMin,e.rawMax,n=>Math.round(n)+' мин')) : ''}`,'calc-total-venue','data-calc-metric="venue"'));
     }
   }
-  if (complete && t.execution) {
-    const e = t.execution;
-    totals.push(`<div class="calc-total"><span class="calc-total-label">Исполнение наказания</span><b>${e.venue === 'federal' ? 'Федеральная тюрьма' : 'КПЗ'}</b><span class="calc-total-sub">Лимит ${e.cap} мин · исходный срок ${formatBounds(e.rawMin,e.rawMax,n=>Math.round(n)+' мин')}</span></div>`);
-  }
-  const choices = (Array.isArray(t.alternatives) ? t.alternatives : []).map(optionHtml).join('');
-  const warnings = feedbackList(t.errors, 'calc-feedback-error', 'Расчёт недоступен') + feedbackList(t.warnings, 'calc-feedback-warn', 'Условия и ограничения') + feedbackList(t.info, 'calc-feedback-info', 'Основание расчёта');
+  const unresolved = new Set(Array.isArray(t.unresolved) ? t.unresolved.map(String) : []);
+  const required = choices.filter(c=>c.required === true || unresolved.has(String(c.key)+':'+String(c.field)));
+  const optional = choices.filter(c=>!required.includes(c));
+  const choiceFields = [...required,...optional].map(optionHtml).join('');
   const protocol = protocolLine();
   const arithmetic = serverId() === 'nova-newera' && lawIdx.filter(({e})=>e.code==='УК').length > 1;
-  const totalHeading = t.provisional ? 'Предварительный итог — политика требует перепроверки' : arithmetic ? 'Арифметический ориентир, не установленный общий предел' : 'Рассчитанный диапазон';
+  const totalHeading = t.provisional ? 'Предварительный итог · политика требует перепроверки' : arithmetic ? 'Арифметический ориентир · не общий предел' : 'Итог';
+  // Policy-wide educational notes are available on demand. Keep per-article warnings,
+  // legal uncertainty, missing inputs and any newer-bundle warning expanded.
+  const policyWarnings = new Set(window.RPCalcPolicy?.getPolicy?.(serverId())?.warnings || []);
+  const warnings = Array.isArray(t.warnings) ? [...new Set(t.warnings)] : [];
+  const actionableWarnings = warnings.filter(w=>!policyWarnings.has(w) && !(arithmetic && /^УК New Era 1\.3 устанавливает/.test(w)));
+  const backgroundWarnings = warnings.filter(w=>!actionableWarnings.includes(w));
+  const information = Array.isArray(t.info) ? [...new Set(t.info)] : [];
   const compensation = (Array.isArray(t.compensation) ? t.compensation : []).map(c=>[c.label,c.text].filter(Boolean).join(': '));
+  const urgent = feedbackList(t.errors,'calc-feedback-error','Расчёт недоступен')
+    + feedbackList(actionableWarnings,'calc-feedback-warn','Проверьте условия')
+    + feedbackList(compensation,'calc-feedback-info','Возмещение отдельно от штрафа');
+  const background = [...backgroundWarnings,...information.filter(x=>!backgroundWarnings.includes(x))];
+  const rationale = `<details class="calc-rationale"><summary>Пояснения к расчёту <span>Политика ${escHtml(fmtDate(window.RPCalcPolicy?.SNAPSHOT || ''))}</span></summary><div class="calc-rationale-body">${isBanServer() ? horizonMemoHtml() : isNovaServer() ? '<div class="article-practice">Игровой срок: 10 минут за звезду, максимум 5★ / 50 минут. Срок по приговору учитывается отдельно.</div>' : ''}${background.length ? `<ul>${background.map(x=>`<li>${escHtml(x)}</li>`).join('')}</ul>` : ''}</div></details>`;
   body.innerHTML = notices + `
-    <div class="calc-protocol-label">Политика: ${escHtml(fmtDate(window.RPCalcPolicy?.SNAPSHOT || ''))}</div>
-    <div class="calc-items">${lawIdx.map(calcItemRow).join('')}</div>
-    ${choices ? `<div class="calc-choice-panel"><div class="calc-protocol-label">Уточните основание расчёта</div><div class="calc-choice-grid">${choices}</div></div>` : ''}
-    ${warnings}
-    ${feedbackList(compensation,'calc-feedback-info','Возмещение отдельно от штрафа')}
-    ${complete ? `<div class="calc-protocol-label">${escHtml(totalHeading)}</div><div class="calc-totals">${totals.join('') || '<p class="calc-note">Для этих статей числовое наказание не определено.</p>'}</div>` : '<div class="calc-feedback calc-feedback-warn">Уточните условия. Окончательный срок и штраф пока не определены.</div>'}
+    <section class="calc-summary">
+      <div class="calc-section-heading"><h2>${escHtml(totalHeading)}</h2>${complete && !t.provisional ? '<span class="calc-ready">Рассчитано</span>' : ''}</div>
+      ${complete ? `<div class="calc-totals compact-totals">${totals.join('') || '<p class="calc-note">Числовое наказание не определено.</p>'}</div>` : '<div class="calc-feedback calc-feedback-warn calc-unresolved" role="status">Уточните условия. Окончательный срок и штраф пока не определены.</div>'}
+    </section>
+    ${urgent}
+    <section class="calc-selection">
+      <div class="calc-section-heading"><h2>Выбранные статьи</h2><span class="selection-count">${lawIdx.length}</span></div>
+      <div class="calc-items">${lawIdx.map(calcItemRow).join('')}</div>
+    </section>
+    ${choiceFields ? `<div class="calc-choice-panel"><div class="calc-section-heading"><h2>${unresolved.size ? 'Уточните условия' : 'Параметры расчёта'}</h2>${unresolved.size ? `<span class="choice-needed">Требуется: ${unresolved.size}</span>` : ''}</div><div class="calc-choice-grid">${choiceFields}</div></div>` : ''}
     <div class="calc-protocol-label">Строка для протокола</div>
     <pre class="calc-protocol" id="calcProtocol">${escHtml(protocol)}</pre>
+    ${rationale}
   `;
   if (cp) cp.disabled = !complete || !protocol || Boolean(t.provisional);
 }
@@ -2632,7 +2744,8 @@ async function openArticle(id, num) {
     article,
   };
   inLawBtn.hidden = false;
-  docTitle.textContent = article.title || `Статья ${article.num}`;
+  docTitle.textContent = `${doc.code || 'Ст.'} ${article.num} · ${article.title || 'Статья'}`;
+  docTitle.title = article.displayTitle || article.title || '';
   const badge = docBadge(doc);
   docMeta.innerHTML = [
     doc.kind === 'rules' && doc.section ? escHtml(doc.section) : '',
@@ -2645,56 +2758,55 @@ async function openArticle(id, num) {
   });
 
   const blocks = [];
+  const metrics = [];
+  let explanation = '';
   const puns = article.requiresPart ? [] : article.punishments && article.punishments.length ? article.punishments : article.punishment ? [article.punishment] : [];
+  const articleContext = {...article,code:doc.code,docType:doc.docType};
+  const wanted = wantedBoundsForArticle(articleContext);
+  const gameTerm = wantedGameTerm(wanted);
+  const category = articleCategory(articleContext);
   if (puns.length) {
-    blocks.push(`<div class="art-row punish">
-      <span class="art-label">Наказание${puns.length > 1 ? 'я' : ''}</span>
-      ${puns.map((p) => `<div class="art-value pun-item">${escHtml(p)}</div>`).join('')}
-      ${article.term ? `<div class="art-hint">≈ ${escHtml(formatBounds(article.term.min,article.term.max,n=>n+' мин'))} реального времени${article.term.source ? ` (${escHtml(article.term.source)})` : ''}</div>` : ''}
-    </div>`);
+    blocks.push(`<div class="art-row punish"><span class="art-label">Наказание${puns.length > 1 ? 'я' : ''}</span>${puns.map(p=>`<div class="art-value pun-item">${escHtml(p)}</div>`).join('')}</div>`);
   }
-  if (article.fine && !(article.punishment || '').includes(article.fine)) {
-    blocks.push(`<div class="art-row fine">
-      <span class="art-label">Штраф</span>
-      <div class="art-value">${escHtml(article.fine)}</div>
-    </div>`);
-  }
-  if (article.stars) {
+  const metric = (label,value,sub='',cls='')=>`<div class="art-metric ${cls}"><span class="art-label">${escHtml(label)}</span><b>${value}</b>${sub ? `<span class="art-metric-sub">${sub}</span>` : ''}</div>`;
+  if (wanted) metrics.push(metric(wanted.conditional ? 'Розыск при сроке' : 'Розыск',escHtml(wantedText(wanted.min,wanted.max)),wantedMeter(wanted.min,wanted.max)+(wanted.source==='category'?'<span class="wanted-origin">По категории статьи</span>':''),'art-metric-wanted'));
+  else if (wantedMinutesMissing(articleContext)) metrics.push(metric('Розыск','—','По фактическим минутам','art-metric-wanted art-metric-unknown'));
+  if (gameTerm) {
+    const basis = [];
+    if (article.sentence) basis.push('По приговору: '+formatBounds(article.sentence.min,article.sentence.max,fmtSentence));
+    if (article.term && !sameBounds(article.term,gameTerm)) basis.push('По норме: '+formatBounds(article.term.min,article.term.max,n=>n+' мин'));
+    metrics.push(metric('Срок в игре',escHtml(formatBounds(gameTerm.min,gameTerm.max,n=>n+' мин')),basis.map(escHtml).join('<br>'),'art-metric-time'));
+  } else if (article.term && !article.requiresPart) metrics.push(metric('Реальный срок',escHtml(formatBounds(article.term.min,article.term.max,n=>n+' мин')),'','art-metric-time'));
+  if (article.fine && !(article.punishment || '').includes(article.fine)) metrics.push(metric('Штраф',escHtml(article.fine),'','art-metric-fine'));
+  if (category && !article.requiresPart) {
     const rule = article.starRule || {};
-    const banMode = isBanServer();
-    const sprp = isSprpServer();
-    const maxStars = sprp ? Math.max(5, Number(article.stars) || 0) : 5;
-    const label = banMode ? 'Запрет на госслужбу' : sprp ? 'Розыск по СПРП' : 'Розыск';
-    let hint;
+    const banMode = isBanServer(), sprp = isSprpServer();
     if (banMode) {
-      hint = `Срок запрета: ${rule.banYears ?? '—'} лет${rule.banDays ? ` (${rule.banDays} дн.)` : ''} (УК 4.13)`;
-    } else if (sprp) {
-      hint = `${SPRP_DECODE}. ${article.stars}★ — приоритет розыска: чем больше звёзд, тем выше приоритет.`;
+      const years = rule.banYears ?? BAN_YEARS[article.stars] ?? '—';
+      const days = rule.banDays ?? BAN_DAYS[article.stars];
+      metrics.push(metric('Запрет на госслужбу',escHtml(String(years)+' лет'),`Категория ${article.stars}★${days ? ' · '+days+' дн.' : ''}`,'art-metric-ban'));
+      explanation = '<p class="calc-note">Срок запрета на госслужбу определяется категорией статьи (УК 4.13).</p>';
+    } else if (isNovaServer()) {
+      metrics.push(metric('Категория по статье',escHtml(String(category)+'★'),wanted?.source==='category' ? 'Основание розыска' : 'Не фактический розыск','art-metric-category'));
     } else {
-      const name = srv().name || 'Nova RP';
-      hint = `${article.stars}★ розыск (${name}): 2★ приоритет розыска; 3★ небольшая/средняя, 4★ тяжкие, 5★ особо тяжкие (ПК 1.5); судимость ограничивает госслужбу (ПК 1.9)`;
+      metrics.push(metric(sprp ? 'Розыск по СПРП' : 'Розыск',escHtml(String(article.stars)+'★'),wantedMeter(article.stars,article.stars),'art-metric-wanted'));
+      explanation = sprp ? `<p class="calc-note">${escHtml(SPRP_DECODE)}. Чем больше звёзд, тем выше приоритет.</p>` : '';
     }
-    blocks.push(`<div class="art-row stars">
-      <span class="art-label">${escHtml(label)}</span>
-      <div class="art-value"><span class="star-line">${escHtml(starsText(article.stars, maxStars))}</span> ${article.stars} из ${maxStars}</div>
-      <div class="art-hint">${escHtml(hint)}</div>
-    </div>`);
   }
 
-  const head = `<div class="art-head">
+  const head = `<div class="art-head compact-art-head">
     <div class="art-badges">
-      <span class="code-badge code-${escHtml(badge.cls)}" title="${escHtml(badge.label || badge.text)}">${escHtml(badge.text)}</span>
-      <span class="art-num">Статья ${escHtml(article.num)}</span>
+      <span class="code-badge code-${escHtml(badge.cls)}" title="${escHtml(badge.label || badge.text)}">${escHtml(badge.text)} ${escHtml(article.num)}</span>
       ${article.tag ? `<span class="art-tag">${escHtml(article.tag)}</span>` : ''}
       ${(['УК', 'ДК', 'АК', 'УПК'].includes(doc.code) || doc.docType === 'rules') ? `<button id="calcArtBtn" class="ghost small${inCalc(doc.id, articleIdentity(article)) ? ' in' : ''}" type="button" title="Отметить статью для калькулятора наказания">${inCalc(doc.id, articleIdentity(article)) ? '✓ В калькуляторе' : '+ Калькулятор'}</button>` : ''}
     </div>
     ${article.chapter ? `<div class="art-chapter">${escHtml(article.chapter)}</div>` : ''}
     ${article.requiresPart ? '<div class="calc-feedback calc-feedback-warn">Наказание зависит от части статьи. Уточните часть при расчёте.</div>' : ''}
     ${article.status && article.status !== 'current' ? '<div class="calc-feedback calc-feedback-warn">Статус статьи отличается от действующей; проверьте исходный документ.</div>' : ''}
-    ${blocks.length ? `<div class="art-blocks">${blocks.join('')}</div>` : ''}
+    ${blocks.length || metrics.length ? `<div class="art-blocks compact-art-blocks">${blocks.join('')}${metrics.length ? `<div class="art-metric-grid">${metrics.join('')}</div>` : ''}</div>` : ''}
   </div>`;
 
-  docBody.innerHTML = head + lawPartsHtml(article) + docMetaCard(doc, article) + horizonMemoHtml() + lawNotesHtml({ notesHtml }) + (html ? `<div class="art-text markdown">${html}</div>` : '');
+  docBody.innerHTML = head + lawPartsHtml(articleContext) + (html ? `<div class="art-text markdown"><div class="article-section-label">Текст статьи</div>${html}</div>` : '') + articleExplanationsHtml(doc,article,notesHtml,explanation);
   hidePanels();
   syncBrowseRow(doc.id);
   bindMetaCardLinks();
@@ -2723,6 +2835,7 @@ async function openDoc(id, article) {
   currentDoc = { ...doc, article: article || null };
   inLawBtn.hidden = true;
   docTitle.textContent = doc.title;
+  docTitle.title = doc.title;
   docMeta.innerHTML = [
     doc.kind === 'rules' && doc.section ? escHtml(doc.section) : '',
     doc.author ? escHtml(doc.author) : '',
@@ -2735,7 +2848,7 @@ async function openDoc(id, article) {
     e.preventDefault();
     api.openUrl(doc.url);
   });
-  docBody.innerHTML = docMetaCard(doc) + horizonMemoHtml() + lawNotesHtml(doc) + (doc.articles && doc.articles.length ? lawDocHtml(doc) : doc.html);
+  docBody.innerHTML = articleExplanationsHtml(doc,null,doc.notesHtml) + (doc.articles && doc.articles.length ? lawDocHtml(doc) : doc.html);
   hidePanels();
   syncBrowseRow(doc.id);
   bindMetaCardLinks();
@@ -2754,12 +2867,18 @@ async function openDoc(id, article) {
 
   if (article) {
     const target = jumpToArticle(docBody, article);
-    if (!target && marks) docBody.querySelector('mark')?.scrollIntoView({ block: 'center' });
+    if (!target && marks) revealDocMark();
   } else if (marks) {
-    docBody.querySelector('mark')?.scrollIntoView({ block: 'center' });
+    revealDocMark();
   }
 
   qInput.focus();
+}
+
+function revealDocMark() {
+  const mark = [...docBody.querySelectorAll('mark')].find(m=>!m.closest('details:not([open])')) || docBody.querySelector('mark');
+  const details = mark?.closest('details:not([open])'); if (details) details.open = true;
+  mark?.scrollIntoView({block:'center'});
 }
 
 function highlight(root, tokens, phrases = []) {
@@ -2871,6 +2990,7 @@ function scrollToDocFind() {
   const el = docFindMarks[docFindIndex];
   if (!el) return;
   el.classList.add('find-current');
+  const details = el.closest('details:not([open])'); if (details) details.open = true;
   el.scrollIntoView({ block: 'center' });
 }
 
@@ -3340,6 +3460,8 @@ $('calcBody')?.addEventListener('change', (e) => {
     const key = choice.dataset.calcChoiceKey, field = choice.dataset.calcChoiceField;
     const value = choice.value === '' ? undefined : choice.type === 'number' ? choice.valueAsNumber : choice.value;
     const dest = key === '@global' ? calcOptions : (calcOptions.itemChoices[key] ||= {});
+    if (field !== 'wantedMinutes' && dest[field] !== value) delete calcOptions.wantedMinutes;
+    if (field === 'wantedMinutes' && choice.value !== '' && (!Number.isFinite(value) || !choice.validity.valid)) toast('Укажите целое количество минут от 0 до 1440');
     if (field === 'partId' && dest[field] !== value) {
       for (const k of Object.keys(dest)) delete dest[k];
     } else if (field === 'mode' && dest[field] !== value) {

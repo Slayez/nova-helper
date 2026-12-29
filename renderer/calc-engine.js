@@ -97,9 +97,15 @@
     return r;
   }
   function getKey(item, index) { return String(item.id || (item.docId ? item.docId + '#' + (item.articleId || item.num) : item.num || index)); }
+  // Confirmed Nova RP game rule: 10 real minutes correspond to one wanted star.
+  // Preserve unknown bounds rather than displaying an invented zero.
+  function wantedStarsFromMinutes(minutes) {
+    if (!finite(minutes) || Number(minutes) < 0) return null;
+    return Math.min(5, Math.ceil(Number(minutes) / 10));
+  }
   function emptyTotals() {
     return { factor:1, termMin:0, termMax:0, hasTerm:false, sentMin:0, sentMax:0, hasSentence:false,
-      fineMin:0, fineMax:0, hasFine:false, maxStars:0, banYears:0, banDays:0, byCode:{},
+      fineMin:0, fineMax:0, hasFine:false, maxStars:0, banYears:0, banDays:0, wantedMin:null, wantedMax:null, wantedSource:null, wantedExecutionMin:null, wantedExecutionMax:null, byCode:{},
       warnings:[], errors:[], info:[], alternatives:[], unresolved:[], complete:true,
       items:[], execution:null, compensation:[], statutorySentence:null };
   }
@@ -461,6 +467,7 @@
     out.byCode=bcs;
     const values=Object.values(bcs);
     let allTerm=combine(values.filter(b=>b.hasTerm).map(b=>range(b.tMin,b.tMax)),'sum');
+    const resolvedTerm=allTerm; // confirmed real-minute components after legal aggregation
     const unknownUK=prisonUK.some(x=>x.sentence&&!x.term);
     if(unknownUK&&allTerm) {warn('Для части сроков УК нет подтверждённого перевода в реальные минуты; суммарные минуты не рассчитаны.');allTerm=null;}
     const allSentence=combine(values.filter(b=>b.hasSentence).map(b=>range(b.sMin,b.sMax)),'sum');
@@ -472,11 +479,62 @@
     if(id==='nova-sa'){
       const stars=Math.max(0,...prisonUK.map(x=>x.stars));
       out.maxStars=stars;out.banYears=[0,5,10,15,20,27][stars]||0;out.banDays=out.banYears;
+      if(out.execution){
+        out.wantedMin=wantedStarsFromMinutes(out.execution.min);
+        out.wantedMax=wantedStarsFromMinutes(out.execution.max);
+        out.wantedSource='calculated';
+      }else if(!prisonUK.length&&!out.errors.length&&!out.unresolved.length){
+        out.wantedMin=0;out.wantedMax=0;
+        out.wantedSource='fine-only';
+      }
       if(admin.length&&bcs['АК']&&bcs['АК'].fMax>=75000) warn('АК 4.1/5.1: $75 000 — лимит неоплаченных штрафов, не автоматический арест и не общий предел суммирования. Проверьте существующую задолженность и признаки УК 17.7.');
     }
+    // Mirage and New Era execute custody by the confirmed game mechanic:
+    // the actual wanted priority is at most five stars, ten minutes per star.
+    // This is distinct from the statutory IC sentence and explicit OOC terms.
+    if(id==='nova-mirage'||id==='nova-newera'){
+      const hasCustody=acc.some(item=>item.mode!=='fine'&&(item.term||item.sentence));
+      if(!out.errors.length&&!out.unresolved.length){
+        // Category is a verified priority for criminal imprisonment when an
+        // explicit real-time term is absent (or cannot be safely aggregated).
+        // Fine-selected categories never contribute to actual confinement.
+        const categoryItems=prisonUK.filter(item=>!item.term||!ukTerm);
+        const validCategory=item=>Number.isInteger(item.stars)&&item.stars>=1&&item.stars<=5;
+        const category=Math.max(0,...categoryItems.filter(validCategory).map(item=>item.stars));
+        const missingCategory=categoryItems.some(item=>!validCategory(item));
+        const realMin=resolvedTerm?wantedStarsFromMinutes(resolvedTerm.min):null;
+        const realMax=resolvedTerm?wantedStarsFromMinutes(resolvedTerm.max):null;
+        if(category>0||resolvedTerm){
+          out.wantedMin=category>0?Math.max(category,realMin??0):realMin;
+          out.wantedMax=resolvedTerm&&realMax==null?null:category>0?Math.max(category,realMax??0):realMax;
+          if(missingCategory&&out.wantedMax!==5){
+            out.wantedMax=null;
+            warn('Для части выбранных сроков не подтверждены ни игровая категория, ни реальные минуты; известна только нижняя граница розыска.');
+          }
+          out.wantedSource=category>0?'category':'calculated';
+          if(category>0)info('Игровой розыск определён по подтверждённым категориям преступлений и известным реальным срокам; это не перевод IC-лет в минуты.');
+        }else if(hasCustody){
+          const raw=options.wantedMinutes;
+          out.alternatives.push({key:'@global',field:'wantedMinutes',kind:'number',label:'Фактический срок в минутах только для розыска',choices:[],min:0,max:1440,step:1,value:raw,required:false});
+          const supplied=raw!=null&&!(typeof raw==='string'&&raw.trim()==='');
+          if(supplied){
+            const valid=(typeof raw==='number'||(typeof raw==='string'&&/^\d+$/.test(raw.trim())))&&Number.isInteger(Number(raw))&&Number(raw)>=0&&Number(raw)<=1440;
+            if(valid){
+              out.wantedMin=out.wantedMax=wantedStarsFromMinutes(Number(raw));
+              out.wantedSource='manual';
+              info('Звёзды розыска рассчитаны по указанным вручную реальным минутам, срок по закону не изменён.');
+            }else warn('Для расчёта розыска укажите целое число фактических минут от 0 до 1440.');
+          }
+        }else{
+          out.wantedMin=0;out.wantedMax=0;out.wantedSource='fine-only';
+        }
+        if(out.wantedMin!=null)out.wantedExecutionMin=out.wantedMin*10;
+        if(out.wantedMax!=null)out.wantedExecutionMax=out.wantedMax*10;
+      }
+    }
     if(id==='nova-newera'&&uk.length){const severity=Math.max(0,...uk.map(x=>x.stars));out.banYears=p.stars?.banYears?.[severity]??0;out.banLifetime=severity===p.stars?.banLifetimeStars;if(out.banLifetime)info('По категории УК 1.5 запрет на госслужбу пожизненный.');}
-    if(id==='nova-newera'&&uk.length) warn('УК New Era 1.3 устанавливает ответственность за каждый эпизод; показана арифметическая сумма, отдельный предел и формула исполнения не подтверждены.');
-    if(id==='nova-mirage'&&uk.length&&unknownUK) info('IC срок указан в годах; реальные минуты только при явной OOC норме.');
+    if(id==='nova-newera'&&prisonUK.length>1) warn('УК New Era 1.3 устанавливает ответственность за каждый эпизод; показана арифметическая сумма, отдельный нормативный потолок IC-срока не подтверждён; игровое заключение рассчитано отдельно по звёздам.');
+    if(id==='nova-mirage'&&uk.length&&unknownUK) info('IC срок указан в годах; нормативный перевод в минуты отсутствует, игровое заключение рассчитано отдельно по звёздам.');
     // Policy notes are informational, not guessed computational rules.
     if(Array.isArray(p.warnings)) for(const w of p.warnings) if(typeof w==='string') warn(w);
     out.warnings=uniq(out.warnings);out.errors=uniq(out.errors);out.info=uniq(out.info);out.unresolved=uniq(out.unresolved);
@@ -485,5 +543,5 @@
     out.sources=uniq(acc.map(x=>x.code)).flatMap(code=>codePolicy(policy,p,id,code).source||[]);
     return out;
   }
-  return { calculate, combine, moneyNumbers, fineFromText };
+  return { calculate, combine, moneyNumbers, fineFromText, wantedStarsFromMinutes };
 });

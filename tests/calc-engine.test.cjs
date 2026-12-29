@@ -107,3 +107,78 @@ test('RMRP explicit alternative one main, fine ranges and govt chapter IX',()=>{
  i=R('58229','9.1');r=calc('rmrp',[i],{0:{partId:i.parts[0].id,mode:'fine',specialDoubling:'yes'}});assert.equal(r.fineMax,60000);
 });
 test('Unknown profile does not produce a legal estimate',()=>assert.equal(calc('unknown',[]).complete,false));
+
+test('Horizon wanted stars use exact ten-minute boundaries and five-star ceiling',()=>{
+ const {wantedStarsFromMinutes}=require('../renderer/calc-engine');
+ for(const [minutes,stars] of [[0,0],[1,1],[10,1],[11,2],[20,2],[30,3],[50,5],[60,5],[null,null],[-1,null],['',null],[Infinity,null]]) {
+   assert.equal(wantedStarsFromMinutes(minutes),stars,'minutes: '+minutes);
+ }
+});
+test('Horizon wanted stars use actual post-cap execution range and separate government ban',()=>{
+ let r=calc('nova-sa',[H('411152','10.11')]);assert.deepEqual([r.wantedMin,r.wantedMax],[2,3]);
+ r=calc('nova-sa',[H('411152','9.1'),H('411152','10.2')]);assert.deepEqual([r.wantedMin,r.wantedMax],[null,3]);assert.equal(r.maxStars,1);assert.equal(r.banYears,5);
+ r=calc('nova-sa',[H('411152','12.10')]);assert.deepEqual([r.wantedMin,r.wantedMax],[5,5]);assert.equal(r.maxStars,3);assert.equal(r.banYears,15);
+ r=calc('nova-sa',[H('411152','6.2')],{0:{mode:'fine'}},{actor:'court'});assert.deepEqual([r.wantedMin,r.wantedMax],[0,0]);assert.equal(r.banYears,0);
+ r=calc('nova-sa',[H('411153','6.2')]);assert.deepEqual([r.wantedMin,r.wantedMax],[0,0]);
+ r=calc('nova-sa',[H('411152','6.2')],{0:{mode:'fine'}});assert.deepEqual([r.wantedMin,r.wantedMax],[null,null]);
+ r=calc('nova-mirage',[M('17.5')]);assert.deepEqual([r.wantedMin,r.wantedMax],[3,3]);
+ r=calc('nova-newera',[N('412046','6.1')]);assert.deepEqual([r.wantedMin,r.wantedMax],[4,4]);
+ r=calc('rmrp',[R('58229','10.1')]);assert.deepEqual([r.wantedMin,r.wantedMax],[null,null]);
+});
+
+test('Mirage and New Era use real-minute wanted rule independently of legal priority',()=>{
+ let r=calc('nova-newera',[N('412045','17')],{},{wantedMinutes:50});
+ assert.deepEqual([r.termMin,r.termMax,r.wantedMin,r.wantedMax,r.wantedSource],[20,20,2,2,'calculated']);
+ const m=M('17.5');
+ r=calc('nova-mirage',[m]);assert.deepEqual([r.wantedMin,r.wantedMax,r.wantedSource,r.wantedExecutionMax],[3,3,'category',30]);assert.equal(r.hasTerm,false);
+ assert.ok(!r.alternatives.some(a=>a.field==='wantedMinutes'));
+ r=calc('nova-mirage',[m],{},{wantedMinutes:30});
+ assert.deepEqual([r.wantedMin,r.wantedMax,r.wantedSource],[3,3,'category']);assert.equal(r.hasTerm,false);assert.equal(r.sentMax,36);assert.equal(r.maxStars,3);
+ const n=N('412046','6.1');r=calc('nova-newera',[n],{},{wantedMinutes:'30'});
+ assert.deepEqual([r.wantedMin,r.wantedMax,r.wantedSource],[4,4,'category']);assert.equal(r.maxStars,4);assert.equal(r.hasTerm,false);assert.equal(r.sentMax,48);
+ r=calc('nova-newera',[n],{},{wantedMinutes:60});assert.deepEqual([r.wantedMin,r.wantedMax],[4,4]);
+ r=calc('nova-newera',[n],{},{wantedMinutes:0});assert.deepEqual([r.wantedMin,r.wantedMax,r.wantedSource],[4,4,'category']);
+});
+test('Manual wanted minutes require explicit bounded integer and never affect known term, fine or RMRP',()=>{
+ const n={id:'open-ic',num:'17.5',code:'УК',docType:'code',punishment:'Лишение свободы',sentence:{min:24,max:null},stars:0};for(const invalid of [-1,1.5,1441,'abc','1e2',true]){
+  const r=calc('nova-newera',[n],{},{wantedMinutes:invalid});assert.deepEqual([r.wantedMin,r.wantedMax,r.wantedSource],[null,null,null]);assert.ok(r.warnings.some(w=>w.includes('0 до 1440')));
+ }
+ let r=calc('nova-newera',[n],{},{wantedMinutes:''});assert.deepEqual([r.wantedMin,r.wantedMax],[null,null]);assert.ok(!r.warnings.some(w=>w.includes('0 до 1440')));
+ r=calc('nova-newera',[N('412046','6.1')],{0:{mode:'fine'}},{actor:'court',wantedMinutes:50});assert.deepEqual([r.wantedMin,r.wantedMax,r.wantedSource],[0,0,'fine-only']);assert.ok(!r.alternatives.some(a=>a.field==='wantedMinutes'));
+ r=calc('nova-mirage',[article('nova-mirage','414310','7.3')],{},{wantedMinutes:50});assert.deepEqual([r.wantedMin,r.wantedMax,r.wantedSource],[0,0,'fine-only']);
+ r=calc('rmrp',[R('58229','10.1')],{},{wantedMinutes:30});assert.deepEqual([r.wantedMin,r.wantedMax,r.wantedSource],[null,null,null]);assert.ok(!r.alternatives.some(a=>a.field==='wantedMinutes'));
+ r=calc('nova-sa',[H('411152','12.10')],{},{wantedMinutes:1});assert.deepEqual([r.wantedMin,r.wantedMax,r.wantedSource],[5,5,'calculated']);
+});
+
+test('Actual Nova game confinement follows category priority, maximum 50 minutes, without rewriting explicit IC/OOC terms',()=>{
+ let r=calc('nova-mirage',[M('6.3')],{},{wantedMinutes:1});
+ assert.deepEqual([r.wantedMin,r.wantedMax,r.wantedExecutionMax,r.wantedSource],[5,5,50,'category']);assert.equal(r.hasTerm,false);assert.equal(r.sentMax,60);
+ r=calc('nova-newera',[N('412046','6.2')],{},{wantedMinutes:1});
+ assert.deepEqual([r.wantedMin,r.wantedMax,r.wantedExecutionMax],[5,5,50]);assert.equal(r.sentMax,60);
+ const n=N('412046','6.1'), a=N('412045','17');
+ r=calc('nova-newera',[n,a]);assert.deepEqual([r.wantedMin,r.wantedMax,r.wantedExecutionMax],[4,4,40]);assert.equal(r.byCode['АК'].tMax,20);assert.equal(r.hasTerm,false);
+ const explicit={id:'explicit-21',num:'17',code:'АК',docType:'code',punishment:'ограничение свободы 21 сутки',term:{min:21,max:21},stars:2};
+ r=calc('nova-newera',[explicit]);assert.equal(r.termMax,21);assert.equal(r.wantedMax,3);assert.equal(r.wantedExecutionMax,30);
+ const long={...explicit,id:'explicit-long',term:{min:60,max:60}};
+ r=calc('nova-newera',[n,long]);assert.equal(r.wantedMax,5);assert.equal(r.wantedExecutionMax,50);assert.equal(r.byCode['АК'].tMax,60);
+ r=calc('nova-mirage',[M('17.5'),M('19')]);assert.equal(r.wantedMax,3);assert.equal(r.wantedExecutionMax,30);assert.equal(r.sentMax,36);
+ r=calc('nova-mirage',[M('7.1'),M('19')],{},{aggregation:'full',actor:'court',sameJurisdiction:'yes',reasonConfirmed:'yes',wantedMinutes:60});assert.equal(r.complete,false);assert.deepEqual([r.wantedMin,r.wantedMax,r.wantedExecutionMax],[null,null,null]);
+});
+test('No-category manual fallback remains optional and capped separately from legal term',()=>{
+ const m={id:'unknown-priority',num:'17.5',code:'УК',docType:'code',punishment:'Лишение свободы',sentence:{min:24,max:36},stars:0};
+ let r=calc('nova-mirage',[m]);assert.deepEqual([r.wantedMin,r.wantedMax,r.wantedSource,r.wantedExecutionMax],[null,null,null,null]);
+ assert.ok(r.alternatives.some(a=>a.key==='@global'&&a.field==='wantedMinutes'&&a.kind==='number'&&a.required===false));
+ r=calc('nova-mirage',[m],{},{wantedMinutes:30});assert.deepEqual([r.wantedMin,r.wantedMax,r.wantedExecutionMax,r.wantedSource],[3,3,30,'manual']);assert.equal(r.hasTerm,false);
+ const n={...m,id:'open-ic',sentence:{min:24,max:null}};
+ r=calc('nova-newera',[n],{},{wantedMinutes:31});assert.deepEqual([r.wantedMin,r.wantedMax,r.wantedExecutionMax,r.wantedSource],[4,4,40,'manual']);
+ r=calc('nova-sa',[H('411152','12.10')]);assert.equal(r.wantedExecutionMax,null);
+ r=calc('rmrp',[R('58229','10.1')]);assert.equal(r.wantedExecutionMax,null);
+});
+
+test('New Era arithmetic aggregate warning appears only for two or more custody episodes',()=>{
+ const a=N('412046','6.1'), b=N('412046','6.2');
+ const hasWarning=r=>r.warnings.some(w=>w.includes('показана арифметическая сумма'));
+ assert.equal(hasWarning(calc('nova-newera',[a])),false);
+ assert.equal(hasWarning(calc('nova-newera',[a,b])),true);
+ assert.equal(hasWarning(calc('nova-newera',[a,b],{1:{mode:'fine'}},{actor:'court'})),false);
+});

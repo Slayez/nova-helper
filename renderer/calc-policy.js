@@ -46,6 +46,7 @@
   const POLICIES = {
     [horizon]: {
       id: horizon, label: 'Nova RP · Horizon', currency: '$',
+      realWanted: { minutesPerStar: 10, maxStars: 5, source: 'Подтверждённая игровая механика Nova RP' },
       criminal: {
         aggregation: 'sum', termCapMonths: null, termUnitMonths: 1,
         allowPartial: true, fineBands: horizonBands,
@@ -77,11 +78,11 @@
       stars: { mode: 'ban', max: 5, banYears: [0, 5, 10, 15, 20, 27],
         banDays: [0, 5, 10, 15, 20, 27], onlyPrison: true,
         source: refs(horizon, 'УК', '4.13') },
-      warnings: ['Пересчёт срока Horizon не пропорционален IC-месяцам: год = 30 минут, месяц = 3 минуты. Не переводите агрегированные IC-месяцы обратно в минуты.',
-        'Уровень розыска по формуле 10 минут = 1★ не подтверждён этой законкой.'],
+      warnings: ['Пересчёт срока Horizon не пропорционален IC-месяцам: год = 30 минут, месяц = 3 минуты. Не переводите агрегированные IC-месяцы обратно в минуты.'],
     },
     [mirage]: {
       id: mirage, label: 'Nova RP · Mirage', currency: '$',
+      realWanted: { minutesPerStar: 10, maxStars: 5, executionMode: 'stars-times-minutes', maxExecutionMinutes: 50, source: 'Подтверждённая игровая механика Nova RP' },
       criminal: {
         aggregation: 'absorb', termCapMonths: 120, termUnitMonths: 12,
         fineAggregation: 'absorb', prisonOverridesFine: true,
@@ -127,6 +128,7 @@
     },
     [era]: {
       id: era, label: 'Nova RP · New Era', currency: '$',
+      realWanted: { minutesPerStar: 10, maxStars: 5, executionMode: 'stars-times-minutes', maxExecutionMinutes: 50, source: 'Подтверждённая игровая механика Nova RP' },
       criminal: {
         aggregation: 'sum', termCapMonths: null, termUnitMonths: null,
         fineAggregation: 'sum', fineBands: eraBands, fineReplacement: true,
